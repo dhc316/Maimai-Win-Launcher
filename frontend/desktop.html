@@ -1,0 +1,1741 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="sky_light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MaimaiCabDock Desktop</title>
+  <link rel="stylesheet" href="/static/theme.css" />
+  <link rel="stylesheet" href="/static/prism_bg.css" />
+  <style>
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      background: #000000;
+      overflow: hidden;
+    }
+
+    .cab-stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      background: #000000;
+      overflow: hidden;
+    }
+
+    /* Canonical 1080x1920 (9:16) logical stage scaled crisply to ANY monitor */
+    .logical-stage {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1080px;
+      height: 1920px;
+      background: #000000;
+      transform-origin: top left;
+      will-change: transform;
+    }
+
+    .wp-layer {
+      position: absolute;
+      inset: 0;
+      background-size: cover;
+      background-position: center;
+      pointer-events: none;
+      opacity: 0;
+      z-index: 2;
+      transition: opacity 0.25s ease;
+    }
+
+    /* ===== TOP 12:5 SUB-SCREEN (PRiSM PLUS Crystal Sky) ===== */
+    .top-screen {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1080px;
+      height: 450px;
+      background: #0b1120;
+      overflow: hidden;
+      padding: 74px 34px 24px 34px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 22px;
+    }
+
+    /* Subtle luminous prism top/bottom edge frame */
+    .top-screen::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-bottom: 4px solid rgba(255, 255, 255, 0.85);
+      pointer-events: none;
+      z-index: 4;
+    }
+
+    .top-screen > *:not(.prism-bg):not(.wp-layer) {
+      position: relative;
+      z-index: 5;
+    }
+
+    .top-hero-card {
+      background: rgba(255, 255, 255, 0.68);
+      backdrop-filter: blur(18px) saturate(145%);
+      -webkit-backdrop-filter: blur(18px) saturate(145%);
+      border: 2.5px solid rgba(255, 255, 255, 0.94);
+      border-radius: 28px;
+      padding: 22px 28px 20px 28px;
+      box-shadow: 0 12px 32px rgba(66, 84, 158, 0.16), inset 0 2px 0 rgba(255, 255, 255, 0.96);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 468px;
+      position: relative;
+      overflow: hidden;
+      animation: topCardEnter 0.65s cubic-bezier(0.22, 1.15, 0.36, 1) both;
+    }
+
+    .top-hero-card::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 24px;
+      right: 24px;
+      height: 3.5px;
+      border-radius: 0 0 999px 999px;
+      background: var(--prism-hairline);
+      background-size: 200% 100%;
+      animation: prismHairlineFlow 5s linear infinite;
+    }
+
+    .top-hero-card::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(115deg, rgba(255,255,255,0) 30%, rgba(255,255,255,0.48) 50%, rgba(255,255,255,0) 70%);
+      transform: translateX(-140%);
+      animation: crystalCardSheen 8s ease-in-out 1.5s infinite;
+      pointer-events: none;
+    }
+
+    .top-hero-kicker {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      color: #6b68c9;
+    }
+
+    .top-prism-pill {
+      padding: 2px 10px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, rgba(101, 242, 223, 0.35), rgba(114, 188, 254, 0.35), rgba(234, 171, 255, 0.38));
+      border: 1px solid rgba(255, 255, 255, 0.9);
+      color: #3a4f96;
+      font-size: 10px;
+      letter-spacing: 0.08em;
+    }
+
+    .top-clock-row {
+      display: flex;
+      align-items: baseline;
+      gap: 16px;
+    }
+
+    .big-time {
+      font-family: var(--font-display);
+      font-size: 76px;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      line-height: 0.95;
+      font-variant-numeric: tabular-nums;
+      background: linear-gradient(135deg, #21376d 0%, #3b63b8 55%, #7c5fd1 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      filter: drop-shadow(0 2px 0 rgba(255, 255, 255, 0.8));
+      display: inline-flex;
+      align-items: baseline;
+    }
+
+    .clock-colon {
+      display: inline-block;
+      margin: 0 1px;
+      animation: clockColonPulse 1.6s ease-in-out infinite;
+    }
+
+    .big-date {
+      font-size: 16.5px;
+      font-weight: 800;
+      color: var(--text-sub);
+    }
+
+    .top-chips {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .dx-chip {
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.82);
+      border: 1.5px solid rgba(114, 188, 254, 0.35);
+      color: #2f5499;
+      font-size: 11.5px;
+      font-weight: 800;
+      box-shadow: 0 2px 6px rgba(66, 84, 158, 0.06);
+    }
+
+    .top-actions-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 232px);
+      gap: 12px;
+    }
+
+    .dx-sub-card {
+      background: rgba(255, 255, 255, 0.78);
+      backdrop-filter: blur(16px) saturate(140%);
+      -webkit-backdrop-filter: blur(16px) saturate(140%);
+      border: 2px solid rgba(255, 255, 255, 0.94);
+      border-radius: 20px;
+      padding: 15px 18px;
+      text-align: left;
+      box-shadow: 0 8px 20px rgba(66, 84, 158, 0.12), inset 0 1.5px 0 rgba(255, 255, 255, 0.95);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 5px;
+      position: relative;
+      overflow: hidden;
+      transition: transform 0.2s cubic-bezier(0.22, 1.3, 0.36, 1), box-shadow 0.2s ease, background 0.18s ease;
+      animation: topCardEnter 0.55s cubic-bezier(0.22, 1.15, 0.36, 1) both;
+    }
+
+    .dx-sub-card:nth-child(1) { animation-delay: 0.05s; }
+    .dx-sub-card:nth-child(2) { animation-delay: 0.1s; }
+    .dx-sub-card:nth-child(3) { animation-delay: 0.15s; }
+    .dx-sub-card:nth-child(4) { animation-delay: 0.2s; }
+
+    .dx-sub-card:hover {
+      transform: translateY(-3px) scale(1.02);
+      background: rgba(255, 255, 255, 0.94);
+      box-shadow: 0 12px 26px rgba(66, 84, 158, 0.18), 0 0 0 2.5px rgba(114, 188, 254, 0.55);
+    }
+
+    .dx-sub-card:active { transform: translateY(0px) scale(0.97); }
+
+    .dsc-title { font-size: 16px; font-weight: 900; color: var(--text); }
+    .dsc-sub { font-size: 12px; font-weight: 600; color: var(--text-muted); }
+
+    /* ===== BOTTOM 1080x1080 CIRCLE SCREEN (PRiSM PLUS Official Dynamic Stage) ===== */
+    .circle-screen {
+      position: absolute;
+      left: 0;
+      top: 840px;
+      width: 1080px;
+      height: 1080px;
+      border-radius: 50%;
+      background: transparent;
+      padding: 12px;
+      overflow: hidden;
+    }
+
+    /* Continuously rotating iridescent PRiSM outer ring */
+    .circle-screen::before {
+      content: "";
+      position: absolute;
+      inset: -120px;
+      background: conic-gradient(from 0deg, #45c7e3, #7dc0fd, #d3a1ff, #ff99c0, #ffd5cf, #d3a1ff, #65f2df, #45c7e3);
+      animation: prismRingSpin 18s linear infinite;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* Inner circular sky viewport sitting inside the 12px prismatic outer ring */
+    .circle-inner-frame {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      overflow: hidden;
+      box-shadow: inset 0 0 0 4px rgba(255, 255, 255, 0.88), inset 0 0 44px rgba(114, 188, 254, 0.25);
+    }
+
+    /* Prismatic radial transition wipe & tactile FX overlay */
+    .prism-fx-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: 35;
+    }
+
+    .prism-wipe-ring {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 1080px;
+      height: 1080px;
+      border-radius: 50%;
+      border: 22px solid rgba(255, 255, 255, 0.92);
+      box-shadow: 0 0 48px rgba(101, 242, 223, 0.85), inset 0 0 48px rgba(234, 171, 255, 0.78);
+      transform: translate(-50%, -50%) scale(0.08);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .prism-wipe-ring.fire {
+      animation: prismIrisWipe 0.56s cubic-bezier(0.2, 0.9, 0.25, 1) forwards;
+    }
+
+    .fx-ripple {
+      position: absolute;
+      width: 180px;
+      height: 180px;
+      border-radius: 50%;
+      border: 6px solid rgba(255, 255, 255, 0.95);
+      box-shadow: 0 0 22px var(--fx-color, #65f2df), inset 0 0 18px var(--fx-color, #65f2df);
+      transform: translate(-50%, -50%) scale(0.2);
+      opacity: 0.95;
+      animation: fxShockwave 0.52s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    .fx-spark {
+      position: absolute;
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      background: var(--fx-color, #ffffff);
+      box-shadow: 0 0 10px var(--fx-color, #65f2df);
+      transform: translate(-50%, -50%) rotate(45deg);
+      animation: fxSparkFly 0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    /* Glass shimmer border overlay above background */
+    .circle-rim-gloss {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      border: 4px solid rgba(255, 255, 255, 0.82);
+      box-shadow: inset 0 16px 36px rgba(255, 255, 255, 0.26);
+      pointer-events: none;
+      z-index: 19;
+    }
+
+    .circle-view {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transform: scale(0.93);
+      filter: blur(4px);
+      transition: opacity 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+                  transform 0.42s cubic-bezier(0.22, 1.15, 0.36, 1),
+                  filter 0.3s ease,
+                  visibility 0.34s ease;
+    }
+
+    .circle-view:not(.active),
+    .circle-view:not(.active) * {
+      pointer-events: none !important;
+    }
+
+    .circle-view.active {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transform: scale(1);
+      filter: blur(0px);
+    }
+
+    /* Staggered View Entrance Choreography */
+    .circle-view.active .mai-zone-stage {
+      animation: zoneBoardPop 0.48s cubic-bezier(0.22, 1.15, 0.36, 1) 0.04s both;
+    }
+
+    .circle-view.active .dx-select-header {
+      animation: dropSpring 0.46s cubic-bezier(0.22, 1.25, 0.36, 1) both;
+    }
+
+    .circle-view.active .dx-round-nav.left {
+      animation: navLeftIn 0.52s cubic-bezier(0.22, 1.28, 0.36, 1) 0.1s both, navPulse 2.8s ease-in-out 0.8s infinite;
+    }
+
+    .circle-view.active .dx-round-nav.right {
+      animation: navRightIn 0.52s cubic-bezier(0.22, 1.28, 0.36, 1) 0.1s both, navPulse 2.8s ease-in-out 1.2s infinite;
+    }
+
+    /* ===== EXACT POLAR-ALIGNED SVG BEZEL-HUGGING ARC BUTTONS (x = 6:45, c = 5:15) ===== */
+    .dx-arc-svg {
+      position: absolute;
+      inset: -12px;
+      width: 1080px;
+      height: 1080px;
+      pointer-events: none;
+      z-index: 18;
+    }
+
+    .dx-sector-btn {
+      pointer-events: auto;
+      cursor: pointer;
+      transition: filter 0.14s ease, transform 0.18s cubic-bezier(0.22, 1.4, 0.36, 1);
+      transform-origin: 540px 540px;
+    }
+
+    .dx-sector-btn:hover { filter: brightness(1.08) drop-shadow(0 0 12px rgba(255, 255, 255, 0.55)); }
+    .dx-sector-btn.pressed,
+    .dx-sector-btn:active {
+      filter: brightness(1.24) drop-shadow(0 0 18px rgba(255, 255, 255, 0.85));
+      transform: scale(0.965);
+    }
+
+    .dx-sector-text {
+      fill: #ffffff;
+      font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+      font-size: 30px;
+      font-weight: 900;
+      letter-spacing: 0.12em;
+      text-anchor: middle;
+      dominant-baseline: central;
+      pointer-events: none;
+      filter: drop-shadow(0 2px 4px rgba(24, 42, 92, 0.35));
+    }
+
+    .dx-sector-text.sm {
+      font-size: 25px;
+      letter-spacing: 0.08em;
+    }
+
+    .dx-sector-sub {
+      fill: rgba(255, 255, 255, 0.9);
+      font-family: var(--font-display);
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      text-anchor: middle;
+      dominant-baseline: central;
+      pointer-events: none;
+    }
+
+    /* Official maimai DX style center counter */
+    .dx-bottom-num {
+      position: absolute;
+      bottom: 112px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-family: var(--font-display);
+      font-size: 46px;
+      font-weight: 900;
+      color: #4658c8;
+      letter-spacing: 0.03em;
+      -webkit-text-stroke: 8px #ffffff;
+      paint-order: stroke fill;
+      filter: drop-shadow(0 4px 10px rgba(72, 86, 178, 0.26));
+      z-index: 15;
+      pointer-events: none;
+    }
+
+    .dx-bottom-num.pop {
+      animation: numBouncePop 0.34s cubic-bezier(0.22, 1.5, 0.36, 1);
+    }
+
+    /* ===== OFFICIAL MAIMAI DX CRYSTAL CYAN ROUND ARROW BUTTONS ===== */
+    /* Polar-aligned dead-center with physical keys z (8:15) and d (3:45) */
+    .dx-round-nav {
+      position: absolute;
+      top: 628px;
+      width: 132px;
+      height: 132px;
+      border-radius: 50%;
+      border: 6px solid rgba(255, 255, 255, 0.92);
+      background: radial-gradient(circle at 50% 22%, #a6f7ff 0%, #4ed0fc 52%, #299eed 100%);
+      box-shadow: 0 0 0 4px rgba(101, 242, 223, 0.38), 0 10px 24px rgba(46, 122, 210, 0.32), inset 0 12px 18px rgba(255, 255, 255, 0.55);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 18;
+      transition: transform 0.12s ease, filter 0.12s ease;
+    }
+
+    .dx-round-nav::after {
+      content: "";
+      position: absolute;
+      top: 8px;
+      left: 20px;
+      right: 20px;
+      height: 44px;
+      border-radius: 50%;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.65) 0%, rgba(255, 255, 255, 0) 100%);
+      pointer-events: none;
+    }
+
+    .dx-round-nav.left { left: 61px; }   /* accounts for 12px outer ring -> exact (139, 706) */
+    .dx-round-nav.right { right: 61px; } /* exact (941, 706) */
+
+    .dx-round-nav:hover { filter: brightness(1.08); transform: scale(1.05); }
+    .dx-round-nav.left.pressed,
+    .dx-round-nav.left:active {
+      transform: scale(0.88) translateX(-8px);
+      filter: brightness(1.22);
+    }
+    .dx-round-nav.right.pressed,
+    .dx-round-nav.right:active {
+      transform: scale(0.88) translateX(8px);
+      filter: brightness(1.22);
+    }
+
+    .dx-round-nav svg {
+      width: 54px;
+      height: 54px;
+      fill: rgba(255, 255, 255, 0.98);
+      position: relative;
+      z-index: 2;
+      filter: drop-shadow(0 2px 5px rgba(24, 114, 198, 0.28));
+    }
+
+    /* ===== PAGE 1: MAIMAI DX UNIFIED PRiSM CRYSTAL ROSETTE (C / B / E) ===== */
+    .mai-zone-stage {
+      position: absolute;
+      inset: 0;
+      width: 1056px;
+      height: 1056px;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    /* Subtle luminous astrolabe guide rings binding C, B, and E into one cohesive HUD */
+    .mai-guide-rings {
+      position: absolute;
+      inset: 0;
+      width: 1056px;
+      height: 1056px;
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    .mai-guide-e-ring {
+      transition: opacity 0.35s ease;
+    }
+
+    .mai-zone-tile {
+      position: absolute;
+      pointer-events: none;
+      background: transparent;
+      border: none;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      filter: drop-shadow(0 8px 18px rgba(78, 94, 174, 0.16));
+      transition: transform 0.22s cubic-bezier(0.22, 1.35, 0.36, 1), filter 0.2s ease;
+      z-index: 4;
+    }
+
+    .mai-zone-tile.tile-enter {
+      animation: zoneTilePop 0.38s cubic-bezier(0.22, 1.24, 0.36, 1) both;
+      animation-delay: calc(var(--i, 0) * 26ms);
+    }
+
+    .mai-zone-tile:hover {
+      transform: scale(1.055);
+      filter: drop-shadow(0 12px 24px rgba(72, 92, 178, 0.22)) drop-shadow(0 0 12px rgba(114, 198, 255, 0.5));
+      z-index: 7;
+    }
+
+    .mai-zone-tile:active {
+      transform: scale(0.95);
+    }
+
+    .mai-zone-tile.selected {
+      transform: scale(1.065);
+      filter: drop-shadow(0 0 16px rgba(76, 212, 255, 0.78)) drop-shadow(0 10px 22px rgba(62, 82, 162, 0.22));
+      z-index: 9;
+    }
+
+    .mai-tile-shape {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      overflow: visible;
+    }
+
+    .mai-tile-shape .tile-bg {
+      pointer-events: auto;
+      cursor: pointer;
+      fill: url(#maiGlassFill);
+      stroke: rgba(255, 255, 255, 0.96);
+      stroke-width: 2.8;
+      stroke-linejoin: round;
+      transition: fill 0.18s ease, stroke 0.18s ease, stroke-width 0.18s ease;
+    }
+
+    .mai-zone-tile.is-e .mai-tile-shape .tile-bg {
+      fill: url(#maiGlassSoft);
+      stroke: rgba(255, 255, 255, 0.92);
+      stroke-width: 2.4;
+    }
+
+    .mai-tile-shape .tile-rim {
+      fill: none;
+      stroke: rgba(154, 188, 255, 0.32);
+      stroke-width: 1.2;
+      stroke-linejoin: round;
+    }
+
+    .mai-zone-tile:hover .mai-tile-shape .tile-bg {
+      fill: url(#maiGlassActive);
+      stroke: #7bcaff;
+    }
+
+    .mai-zone-tile.selected .mai-tile-shape .tile-bg {
+      fill: url(#maiGlassActive);
+      stroke: url(#maiPrismStroke);
+      stroke-width: 4.5;
+    }
+
+    .mai-zone-tile.add-tile {
+      filter: drop-shadow(0 6px 14px rgba(78, 96, 178, 0.12));
+    }
+
+    .mai-zone-tile.add-tile .mai-tile-shape .tile-bg {
+      fill: url(#maiGlassSoft);
+      stroke: rgba(255, 255, 255, 0.92);
+      stroke-width: 2.6;
+    }
+
+    .mai-zone-tile.add-tile:hover .mai-tile-shape .tile-bg {
+      fill: url(#maiGlassActive);
+      stroke: #7bcaff;
+    }
+
+    .mai-zone-tile.empty-backdrop {
+      filter: drop-shadow(0 5px 12px rgba(78, 96, 178, 0.1));
+    }
+
+    .mai-zone-tile.empty-backdrop .mai-tile-shape .tile-bg {
+      fill: rgba(255, 255, 255, 0.54);
+      stroke: rgba(255, 255, 255, 0.84);
+      stroke-width: 2.2;
+    }
+
+    .mai-zone-tile.empty-backdrop:hover .mai-tile-shape .tile-bg {
+      fill: rgba(255, 255, 255, 0.82);
+      stroke: #8fd2ff;
+    }
+
+    .mai-tile-content {
+      position: absolute;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+    }
+
+    .mai-zone-tile.is-e .mai-tile-content {
+      gap: 3px;
+    }
+
+    .dx-tile-icon {
+      width: 50px;
+      height: 50px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      transition: transform 0.22s cubic-bezier(0.22, 1.4, 0.36, 1);
+    }
+
+    .mai-zone-tile.is-e .dx-tile-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 11px;
+    }
+
+    .mai-zone-tile.is-diamond .dx-tile-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+    }
+
+    .mai-zone-tile:hover .dx-tile-icon,
+    .mai-zone-tile.selected .dx-tile-icon {
+      transform: translateY(-1px) scale(1.07);
+    }
+
+    .dx-tile-icon.fallback-badge {
+      background: rgba(108, 142, 234, 0.16);
+      color: #3a5eb2;
+      font-size: 22px;
+      font-weight: 900;
+    }
+
+    .dx-real-icon {
+      width: 48px;
+      height: 48px;
+      border-radius: 12px;
+      object-fit: contain;
+      display: block;
+      filter: drop-shadow(0 3px 6px rgba(34, 52, 108, 0.16));
+    }
+
+    .mai-zone-tile.is-e .dx-real-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 10px;
+    }
+
+    .mai-zone-tile.is-diamond .dx-real-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 9px;
+    }
+
+    .dx-tile-name {
+      font-size: 12px;
+      font-weight: 800;
+      color: #21376a;
+      max-width: 90px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      line-height: 1.2;
+    }
+
+    .mai-zone-tile.is-e .dx-tile-name {
+      font-size: 11px;
+      max-width: 78px;
+    }
+
+    .mai-zone-tile.is-diamond .dx-tile-name {
+      font-size: 10.5px;
+      max-width: 72px;
+    }
+
+    /* Center C (C1 + C2): 210x210 Luminous PRiSM Crystal Octagon — Clear Focal Anchor */
+    .mai-center-hub {
+      position: absolute;
+      left: 423px;
+      top: 423px;
+      width: 210px;
+      height: 210px;
+      pointer-events: auto;
+      background: transparent;
+      border: none;
+      padding: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      filter: drop-shadow(0 0 22px rgba(108, 198, 255, 0.42)) drop-shadow(0 14px 28px rgba(64, 82, 162, 0.22));
+      transition: transform 0.22s cubic-bezier(0.22, 1.35, 0.36, 1), filter 0.22s ease;
+      z-index: 8;
+    }
+
+    .mai-center-hub:hover {
+      transform: scale(1.05);
+      filter: drop-shadow(0 0 28px rgba(101, 242, 223, 0.78)) drop-shadow(0 16px 32px rgba(64, 82, 162, 0.28));
+    }
+
+    .mai-center-hub:active {
+      transform: scale(0.96);
+    }
+
+    .mai-center-hub .center-bg {
+      fill: url(#maiCenterFill);
+      stroke: url(#maiPrismStroke);
+      stroke-width: 5.5;
+      stroke-linejoin: round;
+    }
+
+    .mai-center-hub .center-inner-rim {
+      fill: none;
+      stroke: rgba(255, 255, 255, 0.96);
+      stroke-width: 2.5;
+      stroke-linejoin: round;
+    }
+
+    .mai-center-hub-inner {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 16px;
+      text-align: center;
+    }
+
+    .mai-hub-logo {
+      width: 96px;
+      height: 96px;
+      border-radius: 23px;
+      object-fit: cover;
+      display: block;
+      box-shadow: 0 8px 20px rgba(72, 108, 212, 0.26);
+      border: 3px solid #ffffff;
+      transition: transform 0.24s cubic-bezier(0.22, 1.4, 0.36, 1);
+    }
+
+    .mai-center-hub:hover .mai-hub-logo {
+      transform: scale(1.06);
+    }
+
+    .mai-hub-title {
+      font-size: 16.5px;
+      font-weight: 900;
+      color: #1f356c;
+      letter-spacing: 0.05em;
+      line-height: 1.15;
+    }
+
+    .mai-hub-hint {
+      font-size: 11px;
+      font-weight: 800;
+      color: #5b72ad;
+      line-height: 1.15;
+    }
+
+    .dx-flat-btn {
+      height: 30px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 1.5px solid rgba(255, 255, 255, 0.9);
+      background: linear-gradient(135deg, #44baf8 0%, #6b8ff7 100%);
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 800;
+      box-shadow: 0 4px 12px rgba(68, 150, 248, 0.3);
+      transition: transform 0.12s ease, filter 0.12s ease;
+    }
+
+    .dx-flat-btn.coral {
+      background: linear-gradient(135deg, #ff7eb3 0%, #f46642 100%);
+      box-shadow: 0 4px 12px rgba(244, 102, 120, 0.3);
+    }
+
+    .dx-flat-btn:hover { filter: brightness(1.06); transform: translateY(-1px); }
+    .dx-flat-btn:active { transform: translateY(1px); }
+
+    /* ===== PAGE 2: PRiSM PLUS MAIMAI DX GAME CAROUSEL ===== */
+    .dx-select-header {
+      position: absolute;
+      top: 196px;
+      left: 50%;
+      transform: translateX(-50%);
+      height: 44px;
+      padding: 0 32px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 3px solid #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #2b4588;
+      font-size: 16px;
+      font-weight: 900;
+      letter-spacing: 0.06em;
+      white-space: nowrap;
+      box-shadow: 0 8px 22px rgba(68, 84, 162, 0.2);
+      z-index: 12;
+    }
+
+    .carousel-stage {
+      position: absolute;
+      top: 266px;
+      left: -12px;
+      width: 1080px;
+      height: 430px;
+      z-index: 9;
+      touch-action: pan-y;
+    }
+
+    /* Jewel-like PRiSM DX Jacket Cards: fixed base size + pure GPU transform -> ZERO mid-slide overlap or reflow! */
+    .game-card {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 266px;
+      height: 388px;
+      margin-left: -133px;
+      margin-top: -194px;
+      border-radius: 22px;
+      background: rgba(255, 255, 255, 0.96);
+      border: 5px solid #ffffff;
+      box-shadow: 0 14px 32px rgba(56, 74, 148, 0.22);
+      display: flex;
+      flex-direction: column;
+      overflow: visible;
+      cursor: pointer;
+      will-change: transform, opacity;
+      transition: transform 0.34s cubic-bezier(0.22, 1.12, 0.36, 1),
+                  opacity 0.24s ease,
+                  box-shadow 0.28s ease,
+                  filter 0.24s ease;
+    }
+
+    .game-card.no-trans {
+      transition: none !important;
+    }
+
+    .game-card.launching .game-card-inner {
+      animation: cardLaunchBurst 0.45s cubic-bezier(0.22, 1.25, 0.36, 1);
+    }
+
+    .game-card-inner {
+      width: 100%;
+      height: 100%;
+      border-radius: 16px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      background: linear-gradient(160deg, #74b8ff 0%, #a58cf7 55%, #f59ac4 100%);
+      border: 2.5px solid rgba(255, 255, 255, 0.9);
+    }
+
+    /* Crisp pastel-cream DX badge */
+    .game-dx-tab {
+      position: absolute;
+      top: -21px;
+      left: 12px;
+      padding: 2px 14px;
+      border-radius: 12px 12px 4px 4px;
+      background: linear-gradient(180deg, #fff5a8 0%, #ffe072 100%);
+      border: 3px solid #ffffff;
+      color: #543792;
+      font-size: 13px;
+      font-weight: 900;
+      letter-spacing: 0.06em;
+      box-shadow: 0 4px 10px rgba(84, 55, 146, 0.18);
+      z-index: 4;
+    }
+
+    .game-cover-box {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      background-size: cover;
+      background-position: center;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      flex-shrink: 0;
+      background-color: #38a3f5;
+    }
+
+    .game-cover-box::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(125deg, rgba(255, 255, 255, 0) 24%, rgba(255, 255, 255, 0.48) 48%, rgba(255, 255, 255, 0) 70%);
+      transform: translateX(-140%);
+      pointer-events: none;
+    }
+
+    .game-card[data-slot="0"] .game-cover-box::after {
+      animation: crystalCardSheen 4.2s ease-in-out infinite;
+    }
+
+    .game-card[data-slot="0"] .game-dx-tab {
+      animation: dxTabBounce 0.45s cubic-bezier(0.22, 1.5, 0.36, 1);
+    }
+
+    .game-cover-emblem {
+      font-size: 72px;
+      font-weight: 900;
+      color: #ffffff;
+      text-shadow: 0 4px 14px rgba(24, 42, 92, 0.28);
+    }
+
+    .game-title-band {
+      background: rgba(29, 41, 78, 0.9);
+      color: #ffffff;
+      padding: 9px 10px 7px 10px;
+      text-align: center;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 2px;
+    }
+
+    .game-title-text {
+      font-size: 17px;
+      font-weight: 900;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .game-sub-text {
+      font-size: 11px;
+      font-weight: 600;
+      color: #b7d7ff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .game-foot-band {
+      background: rgba(255, 255, 255, 0.96);
+      padding: 6px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-muted);
+    }
+
+    .game-exe-label {
+      font-family: var(--font-mono);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1;
+    }
+
+    .game-edit-btn {
+      border: none;
+      background: linear-gradient(135deg, #e4f3ff, #efe9ff);
+      color: #3b5fc9;
+      border-radius: 999px;
+      padding: 2px 9px;
+      font-size: 11px;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+
+    /* 5-Card 3D Perspective Carousel Slots: IDENTICAL 4-op transform list -> linear gap-preserving glide at every ms! */
+    .game-card[data-slot="0"] {
+      transform: translate3d(0px, -6px, 0) perspective(1000px) rotateY(0deg) scale(1);
+      z-index: 30;
+      opacity: 1;
+      box-shadow: 0 0 0 4px rgba(101, 242, 223, 0.9), 0 0 32px rgba(114, 188, 254, 0.65), 0 22px 44px rgba(56, 74, 148, 0.32);
+      animation: centerCardHalo 3.2s ease-in-out infinite;
+    }
+
+    .game-card[data-slot="0"]:hover {
+      transform: translate3d(0px, -12px, 0) perspective(1000px) rotateY(0deg) scale(1.025);
+    }
+
+    .game-card[data-slot="-1"] {
+      transform: translate3d(-256px, 0px, 0) perspective(1000px) rotateY(14deg) scale(0.77);
+      z-index: 20;
+      opacity: 0.96;
+    }
+
+    .game-card[data-slot="-1"]:hover {
+      transform: translate3d(-252px, -6px, 0) perspective(1000px) rotateY(9deg) scale(0.8);
+    }
+
+    .game-card[data-slot="1"] {
+      transform: translate3d(256px, 0px, 0) perspective(1000px) rotateY(-14deg) scale(0.77);
+      z-index: 20;
+      opacity: 0.96;
+    }
+
+    .game-card[data-slot="1"]:hover {
+      transform: translate3d(252px, -6px, 0) perspective(1000px) rotateY(-9deg) scale(0.8);
+    }
+
+    .game-card[data-slot="-2"] {
+      transform: translate3d(-452px, 4px, 0) perspective(1000px) rotateY(22deg) scale(0.65);
+      z-index: 10;
+      opacity: 0.92;
+    }
+
+    .game-card[data-slot="2"] {
+      transform: translate3d(452px, 4px, 0) perspective(1000px) rotateY(-22deg) scale(0.65);
+      z-index: 10;
+      opacity: 0.92;
+    }
+
+    .game-card[data-slot="hidden"] {
+      transform: translate3d(0px, 20px, 0) perspective(1000px) rotateY(0deg) scale(0.45);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    .game-foot-band {
+      transition: opacity 0.2s ease;
+    }
+
+    .game-card:not([data-slot="0"]) .game-foot-band {
+      opacity: 0.45;
+      pointer-events: none;
+    }
+
+    .dx-toast {
+      position: absolute;
+      top: 138px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: linear-gradient(135deg, rgba(34, 52, 108, 0.92), rgba(76, 58, 152, 0.92));
+      backdrop-filter: blur(12px);
+      border: 2.5px solid rgba(255, 255, 255, 0.95);
+      color: #ffffff;
+      padding: 7px 22px;
+      border-radius: 999px;
+      font-size: 13.5px;
+      font-weight: 800;
+      box-shadow: 0 10px 26px rgba(46, 62, 134, 0.32), 0 0 18px rgba(101, 242, 223, 0.45);
+      z-index: 40;
+      white-space: nowrap;
+      animation: toastPopIn 0.32s cubic-bezier(0.22, 1.4, 0.36, 1) both;
+    }
+
+    /* ===== PAGE 3: FIRST-RUN INTERACTIVE ONBOARDING WIZARD ===== */
+    .onboard-wrap {
+      position: absolute;
+      inset: 0 0 186px 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 12;
+    }
+
+    .onboard-card {
+      width: 680px;
+      pointer-events: auto;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 4px solid #ffffff;
+      border-radius: 26px;
+      padding: 28px 32px 26px 32px;
+      box-shadow: 0 18px 44px rgba(56, 74, 148, 0.24), 0 0 0 2px rgba(114, 188, 254, 0.35);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 16px;
+      animation: zoneBoardPop 0.42s cubic-bezier(0.22, 1.15, 0.36, 1) both;
+    }
+
+    .ob-dots {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .ob-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 999px;
+      background: #d5e0f0;
+      transition: all 0.24s ease;
+    }
+
+    .ob-dot.active {
+      width: 34px;
+      background: linear-gradient(90deg, #38b6ff, #6c88f7);
+    }
+
+    .ob-dot.done {
+      background: #36c9a5;
+    }
+
+    .ob-title {
+      font-size: 28px;
+      font-weight: 900;
+      color: #16284c;
+      line-height: 1.2;
+    }
+
+    .ob-desc {
+      font-size: 16px;
+      font-weight: 700;
+      color: #465b80;
+      line-height: 1.55;
+      max-width: 580px;
+    }
+
+    .ob-ring-demo {
+      width: 240px;
+      height: 240px;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .ob-ring-svg {
+      width: 240px;
+      height: 240px;
+    }
+
+    .ob-pulse-dot {
+      animation: obZonePulse 2.4s ease-in-out infinite;
+      transform-origin: center;
+    }
+
+    @keyframes obZonePulse {
+      0%, 100% { opacity: 0.45; transform: scale(0.95); }
+      50% { opacity: 1; transform: scale(1.06); }
+    }
+
+    .ob-tips-grid {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      text-align: left;
+    }
+
+    .ob-tip-item {
+      background: #f3f7fd;
+      border: 1.5px solid #d5e1f2;
+      border-radius: 14px;
+      padding: 11px 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .ob-key-cap {
+      min-width: 82px;
+      height: 32px;
+      padding: 0 9px;
+      border-radius: 8px;
+      background: #1677ff;
+      color: #ffffff;
+      font-size: 12.5px;
+      font-weight: 900;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .ob-key-cap.coral { background: #ea5834; }
+    .ob-key-cap.mint { background: #149e77; }
+    .ob-key-cap.pink { background: #e04f76; }
+
+    .ob-tip-text {
+      font-size: 14px;
+      font-weight: 800;
+      color: #1c3158;
+      line-height: 1.3;
+    }
+
+    .ob-preview-box {
+      width: 100%;
+      background: #f3f7fd;
+      border: 1.5px solid #d5e1f2;
+      border-radius: 16px;
+      padding: 14px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      text-align: left;
+    }
+
+    .ob-preview-head {
+      font-size: 15px;
+      font-weight: 900;
+      color: #16284c;
+    }
+
+    .ob-preview-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .ob-preview-tag {
+      padding: 4px 11px;
+      border-radius: 8px;
+      background: #ffffff;
+      border: 1.5px solid #cfdbe9;
+      font-size: 13.5px;
+      font-weight: 800;
+      color: #2c436b;
+    }
+
+    .ob-choice-hint {
+      font-size: 14.5px;
+      font-weight: 800;
+      color: #365285;
+      background: #eaf3ff;
+      padding: 8px 18px;
+      border-radius: 12px;
+    }
+
+    /* ===== MOTION KEYFRAMES ===== */
+    @keyframes prismRingSpin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+
+    @keyframes prismHairlineFlow {
+      0% { background-position: 0% 50%; }
+      100% { background-position: 200% 50%; }
+    }
+
+    @keyframes crystalCardSheen {
+      0%, 72% { transform: translateX(-150%); }
+      100% { transform: translateX(180%); }
+    }
+
+    @keyframes clockColonPulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.32; }
+    }
+
+    @keyframes topCardEnter {
+      0% { opacity: 0; transform: translateY(16px) scale(0.96); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    @keyframes dropSpring {
+      0% { opacity: 0; transform: translateX(-50%) translateY(-22px) scale(0.92); }
+      100% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+    }
+
+    @keyframes tickerDropIn {
+      0% { opacity: 0; transform: translateY(-22px) scale(0.94); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    @keyframes deckPopIn {
+      0% { opacity: 0; transform: translateX(-50%) translateY(20px) scale(0.94); }
+      100% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+    }
+
+    @keyframes zoneBoardPop {
+      0% { opacity: 0; transform: scale(0.9); }
+      100% { opacity: 1; transform: scale(1); }
+    }
+
+    @keyframes zoneTilePop {
+      0% { opacity: 0; transform: scale(0.74); }
+      100% { opacity: 1; transform: scale(1); }
+    }
+
+    @keyframes selectedPulseRing {
+      0%, 100% { opacity: 0.92; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(1.045); }
+    }
+
+    @keyframes tileCascadeIn {
+      0% { opacity: 0; transform: translateY(16px) scale(0.88); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    @keyframes floorArcIn {
+      0% { opacity: 0; transform: translateX(-50%) scale(0.82); }
+      100% { opacity: 1; transform: translateX(-50%) scale(1); }
+    }
+
+    @keyframes navLeftIn {
+      0% { opacity: 0; transform: translateX(-36px) scale(0.72); }
+      100% { opacity: 1; transform: translateX(0) scale(1); }
+    }
+
+    @keyframes navRightIn {
+      0% { opacity: 0; transform: translateX(36px) scale(0.72); }
+      100% { opacity: 1; transform: translateX(0) scale(1); }
+    }
+
+    @keyframes navPulse {
+      0%, 100% { box-shadow: 0 0 0 4px rgba(101, 242, 223, 0.38), 0 10px 24px rgba(46, 122, 210, 0.32), inset 0 12px 18px rgba(255, 255, 255, 0.55); }
+      50% { box-shadow: 0 0 0 9px rgba(101, 242, 223, 0.18), 0 12px 30px rgba(46, 152, 240, 0.46), inset 0 12px 18px rgba(255, 255, 255, 0.72); }
+    }
+
+    @keyframes centerCardHalo {
+      0%, 100% { box-shadow: 0 0 0 4px rgba(101, 242, 223, 0.88), 0 0 28px rgba(114, 188, 254, 0.58), 0 20px 42px rgba(56, 74, 148, 0.3); }
+      50% { box-shadow: 0 0 0 5px rgba(211, 161, 255, 0.92), 0 0 40px rgba(101, 242, 223, 0.78), 0 24px 48px rgba(72, 92, 178, 0.36); }
+    }
+
+    @keyframes dxTabBounce {
+      0% { transform: translateY(6px) scale(0.85); }
+      60% { transform: translateY(-4px) scale(1.08); }
+      100% { transform: translateY(0) scale(1); }
+    }
+
+    @keyframes numBouncePop {
+      0% { transform: translateX(-50%) scale(0.72); }
+      55% { transform: translateX(-50%) scale(1.22); }
+      100% { transform: translateX(-50%) scale(1); }
+    }
+
+    @keyframes cardLaunchBurst {
+      0% { filter: brightness(1); transform: scale(1); }
+      35% { filter: brightness(1.32); transform: scale(1.05); }
+      100% { filter: brightness(1); transform: scale(1); }
+    }
+
+    @keyframes prismIrisWipe {
+      0% { transform: translate(-50%, -50%) scale(0.08); opacity: 0.92; border-width: 34px; }
+      65% { opacity: 0.65; border-width: 14px; }
+      100% { transform: translate(-50%, -50%) scale(1.18); opacity: 0; border-width: 2px; }
+    }
+
+    @keyframes fxShockwave {
+      0% { transform: translate(-50%, -50%) scale(0.18); opacity: 0.95; border-width: 8px; }
+      100% { transform: translate(-50%, -50%) scale(1.45); opacity: 0; border-width: 1px; }
+    }
+
+    @keyframes fxSparkFly {
+      0% { transform: translate(-50%, -50%) translate(0, 0) rotate(45deg) scale(1.1); opacity: 1; }
+      100% { transform: translate(-50%, -50%) translate(var(--tx), var(--ty)) rotate(225deg) scale(0.15); opacity: 0; }
+    }
+
+    @keyframes toastPopIn {
+      0% { opacity: 0; transform: translateX(-50%) translateY(-14px) scale(0.88); }
+      100% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+    }
+  </style>
+</head>
+<body>
+  <div class="cab-stage" id="cabStage">
+    <div class="logical-stage" id="logicalStage">
+    <!-- ===== TOP 12:5 SUB-SCREEN ===== -->
+    <section class="top-screen" id="topScreen">
+      <!-- Real maimai DX PRiSM PLUS Animated Background (Top Screen) -->
+      <div class="prism-bg is-top" aria-hidden="true">
+        <div class="prism-pattern"></div>
+        <div class="prism-auroras">
+          <div class="prism-aurora-layer prism-aurora-front"></div>
+          <div class="prism-aurora-layer prism-aurora-back"></div>
+        </div>
+        <div class="prism-shines-bg"></div>
+        <div class="prism-moon"></div>
+        <div class="prism-shine prism-diamond white" style="top:86px;left:516px;"></div>
+        <div class="prism-shine prism-diamond pink" style="top:74px;left:162px;animation-delay:0.9s;"></div>
+        <div class="prism-shine prism-diamond yellow" style="top:138px;left:996px;animation-delay:1.8s;"></div>
+        <div class="prism-shine prism-star white" style="top:96px;left:456px;animation-delay:0.3s;"></div>
+        <div class="prism-shine prism-star yellow" style="top:80px;left:924px;animation-delay:1.4s;"></div>
+        <div class="prism-shine prism-star pink" style="top:292px;left:518px;animation-delay:2.1s;"></div>
+
+        <div class="prism-shooting-star" style="width:144px;height:144px;top:36px;left:360px;animation-delay:0.2s;">
+          <div class="prism-shooting-inner"><div class="prism-shooting-tail green"></div><div class="prism-shooting-head green"></div></div>
+        </div>
+        <div class="prism-shooting-star" style="width:176px;height:176px;top:16px;left:760px;animation-delay:1.4s;">
+          <div class="prism-shooting-inner"><div class="prism-shooting-tail pink"></div><div class="prism-shooting-head pink"></div></div>
+        </div>
+        <div class="prism-shooting-star" style="width:136px;height:136px;top:52px;left:980px;animation-delay:2.5s;">
+          <div class="prism-shooting-inner"><div class="prism-shooting-tail"></div><div class="prism-shooting-head"></div></div>
+        </div>
+
+        <div class="prism-cloud back-left" style="top:218px;left:-42px;width:220px;height:118px;"></div>
+        <div class="prism-cloud back-right" style="top:170px;right:-60px;width:340px;height:176px;"></div>
+        <div class="prism-cloud front-center" style="top:308px;left:430px;width:230px;height:108px;"></div>
+        <div class="prism-rainbow"></div>
+        <div class="prism-bottom-clouds"></div>
+        <div class="prism-bokeh aqua" style="width:44px;height:44px;bottom:34px;left:180px;animation-delay:0s;"></div>
+        <div class="prism-bokeh lavender" style="width:56px;height:56px;bottom:22px;left:560px;animation-delay:3.2s;"></div>
+        <div class="prism-bokeh pink" style="width:40px;height:40px;bottom:48px;left:880px;animation-delay:6.4s;"></div>
+      </div>
+
+      <div class="wp-layer" id="wpTop"></div>
+
+      <div class="top-hero-card" id="topClockBlock">
+        <div class="top-hero-kicker">
+          <span>舞萌 DX · 机台桌面</span>
+          <span class="top-prism-pill">PRiSM PLUS</span>
+        </div>
+        <div class="top-clock-row">
+          <div class="big-time" id="bigTime">18:00</div>
+          <div class="big-date" id="bigDate">12月28日 · 星期一</div>
+        </div>
+        <div class="top-chips">
+          <span class="dx-chip">圆屏工作区 <span id="chipZone">4:3 (838×628)</span></span>
+          <span class="dx-chip">防遮挡 <span id="chipGuard">已开启</span></span>
+          <span class="dx-chip">游戏库 <span id="chipGames">1</span></span>
+          <span class="dx-chip">触屏 <span id="chipTouch">待连接</span></span>
+        </div>
+      </div>
+
+      <div class="top-actions-grid">
+        <button class="dx-sub-card" id="cardGoGames">
+          <span class="dsc-title">切换选游戏页面</span>
+          <span class="dsc-sub">按 4 号键进入 / 按 5 号键返回</span>
+        </button>
+        <button class="dx-sub-card" id="cardOpenWindows">
+          <span class="dsc-title">窗口总览与归位</span>
+          <span class="dsc-sub">当前打开 <strong id="chipWins">0</strong> 个调试窗口</span>
+        </button>
+        <button class="dx-sub-card" id="cardOpenTheme">
+          <span class="dsc-title">主题与图标设置</span>
+          <span class="dsc-sub">切换背景、壁纸与中心图标</span>
+        </button>
+        <button class="dx-sub-card" id="cardOpenCalib">
+          <span class="dsc-title">机台框对齐标定</span>
+          <span class="dsc-sub">微调上屏 12:5 与下圆边界</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- ===== BOTTOM 1080x1080 CIRCLE SCREEN ===== -->
+    <section class="circle-screen" id="circleScreen">
+      <div class="circle-inner-frame">
+        <!-- Real maimai DX PRiSM PLUS Animated Background (Circle Screen) -->
+        <div class="prism-bg is-circle" aria-hidden="true">
+          <div class="prism-pattern"></div>
+          <div class="prism-auroras">
+            <div class="prism-aurora-layer prism-aurora-front"></div>
+            <div class="prism-aurora-layer prism-aurora-back"></div>
+          </div>
+          <div class="prism-shines-bg"></div>
+          <div class="prism-moon"></div>
+
+          <!-- Twinkling Shines -->
+          <div class="prism-shine prism-diamond white" style="top:148px;left:764px;"></div>
+          <div class="prism-shine prism-diamond pink" style="top:96px;left:408px;animation-delay:0.8s;"></div>
+          <div class="prism-shine prism-diamond yellow" style="top:290px;left:118px;animation-delay:1.6s;"></div>
+          <div class="prism-shine prism-diamond pink" style="top:340px;left:938px;animation-delay:2.2s;"></div>
+          <div class="prism-shine prism-star white" style="top:164px;left:592px;animation-delay:0.2s;"></div>
+          <div class="prism-shine prism-star yellow" style="top:220px;left:854px;animation-delay:1.1s;"></div>
+          <div class="prism-shine prism-star pink" style="top:460px;left:84px;animation-delay:1.9s;"></div>
+          <div class="prism-shine prism-star white" style="top:520px;left:948px;animation-delay:2.6s;"></div>
+
+          <!-- Diagonal Shooting Stars -->
+          <div class="prism-shooting-star" style="width:154px;height:154px;top:92px;left:330px;animation-delay:0s;">
+            <div class="prism-shooting-inner"><div class="prism-shooting-tail green"></div><div class="prism-shooting-head green"></div></div>
+          </div>
+          <div class="prism-shooting-star" style="width:220px;height:220px;top:40px;left:620px;animation-delay:0.9s;">
+            <div class="prism-shooting-inner"><div class="prism-shooting-tail pink"></div><div class="prism-shooting-head pink"></div></div>
+          </div>
+          <div class="prism-shooting-star" style="width:156px;height:156px;top:160px;left:840px;animation-delay:1.7s;">
+            <div class="prism-shooting-inner"><div class="prism-shooting-tail"></div><div class="prism-shooting-head"></div></div>
+          </div>
+          <div class="prism-shooting-star" style="width:168px;height:168px;top:290px;left:910px;animation-delay:2.4s;">
+            <div class="prism-shooting-inner"><div class="prism-shooting-tail green"></div><div class="prism-shooting-head green"></div></div>
+          </div>
+          <div class="prism-shooting-star" style="width:186px;height:186px;top:220px;left:220px;animation-delay:2.9s;">
+            <div class="prism-shooting-inner"><div class="prism-shooting-tail pink"></div><div class="prism-shooting-head pink"></div></div>
+          </div>
+
+          <!-- Parallax Clouds -->
+          <div class="prism-cloud back-left" style="top:250px;left:-42px;width:246px;height:132px;"></div>
+          <div class="prism-cloud back-right" style="top:210px;right:-74px;width:390px;height:204px;"></div>
+          <div class="prism-cloud front-left" style="top:490px;left:-12px;width:258px;height:120px;"></div>
+          <div class="prism-cloud front-right" style="top:450px;right:-16px;width:264px;height:146px;"></div>
+          <div class="prism-cloud back-center" style="top:640px;left:180px;width:236px;height:124px;"></div>
+          <div class="prism-cloud front-center" style="top:665px;right:150px;width:248px;height:118px;"></div>
+
+          <!-- Signature PRiSM Rainbow & Cloud Arch -->
+          <div class="prism-rainbow-back"></div>
+          <div class="prism-rainbow"></div>
+          <div class="prism-rainbow-bottom"></div>
+          <div class="prism-bottom-clouds"></div>
+
+          <!-- Floating Luminous Bokeh Orbs -->
+          <div class="prism-bokeh aqua" style="width:62px;height:62px;bottom:140px;left:190px;animation-delay:0s;"></div>
+          <div class="prism-bokeh pink" style="width:48px;height:48px;bottom:190px;left:370px;animation-delay:2.6s;"></div>
+          <div class="prism-bokeh lavender" style="width:72px;height:72px;bottom:160px;left:670px;animation-delay:5.1s;"></div>
+          <div class="prism-bokeh aqua" style="width:52px;height:52px;bottom:230px;left:850px;animation-delay:7.4s;"></div>
+          <div class="prism-bokeh pink" style="width:42px;height:42px;bottom:320px;left:510px;animation-delay:9.2s;"></div>
+        </div>
+
+        <div class="wp-layer" id="wpCircle"></div>
+        <div class="prism-fx-layer" id="prismFxLayer" aria-hidden="true">
+          <div class="prism-wipe-ring" id="prismWipeRing"></div>
+        </div>
+        <div class="circle-rim-gloss"></div>
+
+        <!-- PAGE 1: MAIMAI DX UNIFIED PRiSM CRYSTAL ROSETTE (C = Games, B1..B8 -> E1..E8 = Apps) -->
+        <div class="circle-view active" id="viewHome">
+          <div class="mai-zone-stage" id="homeAppGrid">
+            <!-- Shared crystal-glass gradients & unifying radial astrolabe rings -->
+            <svg class="mai-guide-rings" viewBox="0 0 1056 1056" aria-hidden="true">
+              <defs>
+                <radialGradient id="maiCenterAura" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stop-color="#ffffff" stop-opacity="0.48"/>
+                  <stop offset="58%" stop-color="#a8e4ff" stop-opacity="0.22"/>
+                  <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+                </radialGradient>
+                <linearGradient id="maiGlassFill" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stop-color="#ffffff" stop-opacity="0.9"/>
+                  <stop offset="100%" stop-color="#eef5ff" stop-opacity="0.74"/>
+                </linearGradient>
+                <linearGradient id="maiGlassSoft" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stop-color="#ffffff" stop-opacity="0.84"/>
+                  <stop offset="100%" stop-color="#f2f4ff" stop-opacity="0.68"/>
+                </linearGradient>
+                <linearGradient id="maiGlassActive" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98"/>
+                  <stop offset="100%" stop-color="#eaf7ff" stop-opacity="0.92"/>
+                </linearGradient>
+                <linearGradient id="maiCenterFill" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96"/>
+                  <stop offset="55%" stop-color="#f0f8ff" stop-opacity="0.94"/>
+                  <stop offset="100%" stop-color="#f8edff" stop-opacity="0.94"/>
+                </linearGradient>
+                <linearGradient id="maiPrismStroke" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#53e8dc"/>
+                  <stop offset="42%" stop-color="#62b6ff"/>
+                  <stop offset="76%" stop-color="#d296ff"/>
+                  <stop offset="100%" stop-color="#ff99c4"/>
+                </linearGradient>
+              </defs>
+              <!-- Soft luminous radial aura behind the exact maimai tessellation -->
+              <circle cx="528" cy="528" r="320" fill="url(#maiCenterAura)"/>
+            </svg>
+
+            <!-- Center C (C1+C2) permanently sits dead-center as a luminous PRiSM octagon Game Hub -->
+            <button class="mai-center-hub" id="maiCenterHub" title="C1+C2 · 点击进入选游戏页">
+              <svg class="mai-tile-shape" viewBox="0 0 210 210" aria-hidden="true">
+                <path class="center-bg" id="centerHubPath" />
+                <path class="center-inner-rim" id="centerHubRim" />
+              </svg>
+              <div class="mai-center-hub-inner">
+                <img class="mai-hub-logo" id="hubLogoImg" src="/static/assets/logos/prism_star.svg" alt="游戏库" />
+                <div class="mai-hub-title" id="hubTitle">游戏库</div>
+                <div class="mai-hub-hint" id="hubHint">点击选游戏</div>
+              </div>
+            </button>
+          </div>
+
+          <!-- Official maimai DX Rounded-Corner Curved Trapezoid Outer Bezel Buttons:
+               TOP (Home page ONLY!): q (11:15) = 关闭软件, w (12:45) = 打开软件
+               BOTTOM:                x (6:45)  = 菜单,     c (5:15)  = 开始 -->
+          <svg class="dx-arc-svg" viewBox="0 0 1080 1080">
+            <defs>
+              <linearGradient id="dxBlueFill" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#6ae2ff"/>
+                <stop offset="52%" stop-color="#36a8f7"/>
+                <stop offset="100%" stop-color="#227fd9"/>
+              </linearGradient>
+              <linearGradient id="dxOrangeFill" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#ff9966"/>
+                <stop offset="52%" stop-color="#ec6b36"/>
+                <stop offset="100%" stop-color="#c94b1e"/>
+              </linearGradient>
+              <linearGradient id="dxCloseFill" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#ff9ab8"/>
+                <stop offset="52%" stop-color="#f2628b"/>
+                <stop offset="100%" stop-color="#d6426e"/>
+              </linearGradient>
+              <linearGradient id="dxOpenFill" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#7ef5df"/>
+                <stop offset="52%" stop-color="#2ecea6"/>
+                <stop offset="100%" stop-color="#1aa584"/>
+              </linearGradient>
+            </defs>
+
+            <!-- Top-Left Outer Key q (11:15): Close Current Software (Home Page Only) -->
+            <g class="dx-sector-btn" id="btnHomeCloseApp" data-ring-key="q">
+              <path id="homeTopLeftArc" fill="url(#dxCloseFill)" stroke="#ffffff" stroke-width="5" stroke-linejoin="round"/>
+              <path id="homeTopLeftGloss" fill="rgba(255,255,255,0.22)" pointer-events="none"/>
+              <text class="dx-sector-text sm" transform="translate(357,98) rotate(-22.5)">关闭软件</text>
+            </g>
+
+            <!-- Top-Right Outer Key w (12:45): Open Selected Software (Home Page Only) -->
+            <g class="dx-sector-btn" id="btnHomeLaunchApp" data-ring-key="w">
+              <path id="homeTopRightArc" fill="url(#dxOpenFill)" stroke="#ffffff" stroke-width="5" stroke-linejoin="round"/>
+              <path id="homeTopRightGloss" fill="rgba(255,255,255,0.22)" pointer-events="none"/>
+              <text class="dx-sector-text sm" transform="translate(723,98) rotate(22.5)">打开软件</text>
+            </g>
+
+            <!-- Bottom-Left Outer Key x (6:45): Menu -->
+            <g class="dx-sector-btn" id="btnHomeMenu" data-ring-key="x">
+              <path id="homeLeftArc" fill="url(#dxBlueFill)" stroke="#ffffff" stroke-width="5" stroke-linejoin="round"/>
+              <path id="homeLeftGloss" fill="rgba(255,255,255,0.34)" pointer-events="none"/>
+              <text class="dx-sector-text" id="homeLeftText" transform="translate(356,984) rotate(22.5)">菜单</text>
+            </g>
+
+            <!-- Bottom-Right Outer Key c (5:15): Go to Game Select -->
+            <g class="dx-sector-btn" id="btnGoSelect" data-ring-key="c">
+              <path id="homeRightArc" fill="url(#dxOrangeFill)" stroke="#ffffff" stroke-width="5" stroke-linejoin="round"/>
+              <path id="homeRightGloss" fill="rgba(255,255,255,0.28)" pointer-events="none"/>
+              <text class="dx-sector-text" id="homeRightText" transform="translate(724,984) rotate(-22.5)">开始</text>
+            </g>
+          </svg>
+        </div>
+
+        <!-- PAGE 2: MAIMAI DX SONG-SELECT STYLE GAME CAROUSEL -->
+        <div class="circle-view" id="viewSelect">
+          <div class="dx-select-header">请选择要启动的游戏</div>
+
+          <div class="carousel-stage" id="carouselStage"></div>
+
+          <!-- Exact Polar-Aligned Left (z, 8:15) & Right (d, 3:45) Official Crystal Cyan Round Arrow Buttons -->
+          <button class="dx-round-nav left" id="btnCarouselPrev" data-ring-key="z" title="上一个游戏 (6号键 / A6)">
+            <svg viewBox="0 0 24 24"><path d="M16.5 4.5L6 12l10.5 7.5V4.5z"/></svg>
+          </button>
+          <button class="dx-round-nav right" id="btnCarouselNext" data-ring-key="d" title="下一个游戏 (3号键 / A3)">
+            <svg viewBox="0 0 24 24"><path d="M7.5 4.5L18 12 7.5 19.5V4.5z"/></svg>
+          </button>
+
+          <div class="dx-bottom-num" id="selectIndexBadge">01</div>
+
+          <!-- Official maimai DX Rounded-Corner Curved Trapezoid Arc Buttons: x (6:45) = 返回, c (5:15) = 开始 -->
+          <svg class="dx-arc-svg" viewBox="0 0 1080 1080">
+            <g class="dx-sector-btn" id="btnBackHome" data-ring-key="x">
+              <path id="selLeftArc" fill="url(#dxBlueFill)" stroke="#ffffff" stroke-width="5" stroke-linejoin="round"/>
+              <path id="selLeftGloss" fill="rgba(255,255,255,0.34)" pointer-events="none"/>
+              <text class="dx-sector-text" transform="translate(356,984) rotate(22.5)">返回</text>
+            </g>
+            <g class="dx-sector-btn" id="btnLaunchSelected" data-ring-key="c">
+              <path id="selRightArc" fill="url(#dxOrangeFill)" stroke="#ffffff" stroke-width="5" stroke-linejoin="round"/>
+              <path id="selRightGloss" fill="rgba(255,255,255,0.28)" pointer-events="none"/>
+              <text class="dx-sector-text" transform="translate(724,984) rotate(-22.5)">开始</text>
+            </g>
+          </svg>
+        </div>
+
+        <!-- PAGE 3: FIRST-RUN INTERACTIVE ONBOARDING WIZARD (Full Outer-Key & Touch Support) -->
+        <div class="circle-view" id="viewOnboard">
+          <div class="onboard-wrap">
+          <div class="onboard-card" id="onboardCard">
+            <div class="ob-dots" id="obDots">
+              <span class="ob-dot active"></span>
+              <span class="ob-dot"></span>
+              <span class="ob-dot"></span>
+              <span class="ob-dot"></span>
+            </div>
+            <div class="ob-title" id="obTitle">欢迎使用 MaimaiCabDock</div>
+            <div class="ob-desc" id="obDesc">专为舞萌机台 9:16 圆屏打造的定制桌面，全程支持外键与触屏操作</div>
+            <div id="obBody" style="width:100%;display:flex;flex-direction:column;align-items:center;gap:14px;"></div>
+            <div class="ob-choice-hint" id="obHint">按底部蓝色 5 号键（A5）或橙红 4 号键（A4）操作</div>
+          </div>
+          </div>
+
+          <!-- Same maimai DX Blue (Left x / A5) & Red-Orange (Right c / A4) Curved Bezel Arc Buttons -->
+          <svg class="dx-arc-svg" viewBox="0 0 1080 1080">
+            <g class="dx-sector-btn" id="btnObBlue" data-ring-key="x">
+              <path id="obLeftArc" fill="url(#dxBlueFill)" stroke="#ffffff" stroke-width="5" stroke-linejoin="round"/>
+              <path id="obLeftGloss" fill="rgba(255,255,255,0.34)" pointer-events="none"/>
+              <text class="dx-sector-text sm" id="obBlueText" transform="translate(356,984) rotate(22.5)">跳过</text>
+            </g>
+            <g class="dx-sector-btn" id="btnObRed" data-ring-key="c">
+              <path id="obRightArc" fill="url(#dxOrangeFill)" stroke="#ffffff" stroke-width="5" stroke-linejoin="round"/>
+              <path id="obRightGloss" fill="rgba(255,255,255,0.28)" pointer-events="none"/>
+              <text class="dx-sector-text sm" id="obRedText" transform="translate(724,984) rotate(-22.5)">下一步</text>
+            </g>
+          </svg>
+        </div>
+
+        <div class="dx-toast hidden" id="dxToast"></div>
+      </div>
+    </section>
+    </div>
+  </div>
+
+  <script src="/static/desktop.js"></script>
+</body>
+</html>

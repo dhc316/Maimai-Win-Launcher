@@ -1,0 +1,126 @@
+/* MaimaiCabDock v5 — Official maimai DX PRiSM PLUS Crystal-Pastel Design System */
+
+:root,
+[data-theme="sky_light"] {
+  /* PRiSM PLUS Luminous Sky & Prism Accents */
+  --prism-ring: linear-gradient(135deg, #45c7e3 0%, #7dc0fd 18%, #d3a1ff 42%, #ff99c0 64%, #d3a1ff 82%, #65f2df 100%);
+  --prism-sky-gradient: linear-gradient(0deg, #ffffff 10%, #ffd5cf 22%, #ffd5cf 36%, #ffc5d5 48%, #eaabff 62%, #72bcfe 82%, #65f2df 96%);
+  --prism-hairline: linear-gradient(90deg, #65f2df 0%, #72bcfe 30%, #d3a1ff 62%, #ff99c0 86%, #ffd5cf 100%);
+
+  --dx-blue: #38aef8;
+  --dx-blue-dark: #1d7ed4;
+  --dx-blue-soft: #e6f5ff;
+  --dx-red: #f2683d;
+  --dx-red-dark: #c94620;
+  --dx-red-soft: #fff1eb;
+  --dx-violet: #8c6ee8;
+  --dx-violet-soft: #f2ecff;
+  --dx-pink: #f472b6;
+  --dx-pink-soft: #ffeef7;
+
+  --bg-canvas: linear-gradient(180deg, #f3f9ff 0%, #f8f2ff 55%, #fff5f8 100%);
+  --bg-top: var(--prism-sky-gradient);
+  --bg-circle: var(--prism-sky-gradient);
+
+  --surface: rgba(255, 255, 255, 0.88);
+  --surface-glass: rgba(255, 255, 255, 0.72);
+  --surface-glass-strong: rgba(255, 255, 255, 0.84);
+  --surface-soft: rgba(255, 255, 255, 0.92);
+  --surface-muted: #eff4fd;
+  --surface-hover: #e7f3ff;
+
+  --border: rgba(94, 122, 186, 0.16);
+  --border-glass: rgba(255, 255, 255, 0.92);
+  --border-strong: rgba(88, 168, 250, 0.55);
+
+  --text: #1c294c;
+  --text-sub: #4b5d87;
+  --text-muted: #7688b0;
+
+  --accent: #38a3f5;
+  --accent-soft: #e7f5ff;
+  --accent-text: #1c78cf;
+  --pink: #ef5d9b;
+  --pink-soft: #ffebf4;
+  --mint: #14b88a;
+  --mint-soft: #dcfaf0;
+  --amber: #e07b16;
+  --amber-soft: #fef3dc;
+  --danger: #e13b50;
+  --danger-soft: #ffe8ec;
+
+  --shadow-sm: 0 3px 10px rgba(47, 67, 130, 0.08);
+  --shadow-md: 0 10px 26px rgba(56, 78, 148, 0.14);
+  --shadow-lg: 0 18px 40px rgba(56, 78, 148, 0.18);
+  --shadow-crystal: 0 8px 24px rgba(64, 92, 168, 0.14), inset 0 1.5px 0 rgba(255, 255, 255, 0.95);
+
+  --font-ui: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  --font-display: "Bahnschrift", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --font-mono: "Cascadia Mono", "Consolas", monospace;
+}
+
+[data-theme="sakura_light"] {
+  --prism-sky-gradient: linear-gradient(0deg, #ffffff 10%, #ffe0ec 26%, #ffb8d9 48%, #e5a8ff 68%, #98c7ff 92%);
+  --prism-ring: linear-gradient(135deg, #ff99c0 0%, #ffc4dd 25%, #d3a1ff 55%, #8ec5ff 85%, #ff99c0 100%);
+  --accent: #e85598;
+  --accent-soft: #ffeaf4;
+  --accent-text: #c23578;
+  --surface-hover: #fff0f7;
+  --border-strong: rgba(232, 85, 152, 0.5);
+}
+
+[data-theme="mint_light"] {
+  --prism-sky-gradient: linear-gradient(0deg, #ffffff 10%, #d8faee 26%, #9ef2df 50%, #7ad8fa 76%, #65f2df 96%);
+  --prism-ring: linear-gradient(135deg, #45e0c2 0%, #65f2df 30%, #72bcfe 65%, #a8e8ff 100%);
+  --accent: #14a386;
+  --accent-soft: #ddf9f2;
+  --accent-text: #0c7e67;
+  --surface-hover: #ecfcf7;
+  --border-strong: rgba(20, 163, 134, 0.48);
+}
+
+[data-theme="mist_gray"] {
+  --prism-sky-gradient: linear-gradient(0deg, #ffffff 10%, #e4effc 30%, #bed8f8 56%, #92bcf5 80%, #7cc4fa 96%);
+  --prism-ring: linear-gradient(135deg, #6ba6ec 0%, #98c6fa 35%, #c8b6ff 70%, #7dc0fd 100%);
+  --accent: #357be0;
+  --accent-soft: #e7f1ff;
+  --accent-text: #215fb8;
+  --surface-hover: #eef5ff;
+  --border-strong: rgba(53, 123, 224, 0.48);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+input, textarea, select {
+  user-select: text;
+  font-family: var(--font-ui);
+}
+
+button {
+  font-family: var(--font-ui);
+  cursor: pointer;
+}
+
+.hidden {
+  display: none !important;
+}
+
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(94, 122, 186, 0.24); border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(56, 163, 245, 0.5); }

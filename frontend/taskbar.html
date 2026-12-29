@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="sky_light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MaimaiCabDock Taskbar</title>
+  <link rel="stylesheet" href="/static/theme.css" />
+  <style>
+    body {
+      background: #f4f7fb;
+      color: #152238;
+    }
+
+    .tb-viewport {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: #f8fafd;
+      border-bottom: 2px solid #d7e1ef;
+      position: relative;
+    }
+
+    .tb {
+      width: 1080px;
+      height: 54px;
+      transform-origin: top left;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      gap: 8px;
+      background: transparent;
+    }
+
+    .tb-left, .tb-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .tb-center {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      padding: 2px 0;
+    }
+
+    .tb-center::-webkit-scrollbar { height: 0; }
+
+    .start-btn {
+      height: 38px;
+      padding: 0 16px;
+      border-radius: 9px;
+      border: 1.5px solid #0f66d0;
+      background: #1677ff;
+      color: #ffffff;
+      font-weight: 900;
+      font-size: 14.5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: background 0.12s ease, transform 0.1s ease;
+    }
+
+    .start-btn:hover { background: #2684ff; }
+    .start-btn:active, .start-btn.active { background: #0f62cc; transform: translateY(1px); }
+
+    .tb-btn {
+      height: 38px;
+      padding: 0 13px;
+      border-radius: 9px;
+      border: 1.5px solid #cbd6e6;
+      background: #ffffff;
+      color: #1e2f4d;
+      font-size: 14px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+
+    .tb-btn:hover {
+      background: #eef5ff;
+      color: #0f62cc;
+      border-color: #7ab3ff;
+    }
+
+    .tb-icon { width: 15px; height: 15px; fill: currentColor; }
+
+    .task-empty {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #5b6e8c;
+      padding-left: 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .task-chip {
+      height: 38px;
+      flex: 0 1 178px;
+      min-width: 90px;
+      padding: 0 8px 0 10px;
+      border-radius: 9px;
+      border: 1.5px solid #cbd6e6;
+      background: #ffffff;
+      color: #152238;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      cursor: pointer;
+    }
+
+    .task-chip:hover { border-color: #7ab3ff; background: #f5f9ff; }
+    .task-chip.fg {
+      background: #e8f2ff;
+      border-color: #1677ff;
+      color: #0e4fa8;
+    }
+    .task-chip.occluded { background: #fff0f0; border-color: #e5484d; color: #b91c1c; }
+
+    .task-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #16a34a;
+      flex-shrink: 0;
+    }
+
+    .task-chip.occluded .task-dot { background: #e5484d; }
+    .task-chip.min .task-dot { background: #94a3b8; }
+
+    .task-label {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 13.5px;
+      font-weight: 800;
+    }
+
+    .task-mini-acts { display: none; gap: 3px; flex-shrink: 0; }
+    .task-chip.fg .task-mini-acts,
+    .task-chip:hover .task-mini-acts { display: inline-flex; }
+
+    .task-mini {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      border: none;
+      background: #e6eef8;
+      color: #24385c;
+      font-size: 12px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .task-mini:hover { background: #1677ff; color: #ffffff; }
+    .task-mini.x:hover { background: #e5484d; color: #ffffff; }
+
+    .ratio-seg {
+      display: inline-flex;
+      background: #e8eef7;
+      border: 1.5px solid #cbd6e6;
+      border-radius: 9px;
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .ratio-btn {
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: none;
+      background: transparent;
+      color: #495d7d;
+      font-size: 13px;
+      font-weight: 800;
+    }
+
+    .ratio-btn.active {
+      background: #ffffff;
+      color: #1677ff;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+    }
+
+    .badge {
+      min-width: 20px;
+      height: 20px;
+      padding: 0 6px;
+      border-radius: 6px;
+      background: #e5484d;
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 900;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .vol-pill {
+      display: inline-flex;
+      align-items: center;
+      background: #ffffff;
+      border: 1.5px solid #cbd6e6;
+      border-radius: 9px;
+      height: 38px;
+      overflow: hidden;
+    }
+
+    .vol-btn {
+      width: 30px;
+      height: 100%;
+      border: none;
+      background: transparent;
+      color: #1e2f4d;
+      font-size: 14px;
+      font-weight: 900;
+    }
+
+    .vol-btn:hover { background: #eef5ff; color: #1677ff; }
+
+    .clock-pill {
+      padding: 0 12px;
+      height: 38px;
+      border-radius: 9px;
+      background: #ffffff;
+      border: 1.5px solid #cbd6e6;
+      display: inline-flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      line-height: 1.1;
+      cursor: pointer;
+    }
+
+    .clock-pill:hover { border-color: #7ab3ff; background: #f5f9ff; }
+    .clock-time { font-family: var(--font-mono); font-size: 14px; font-weight: 900; color: #152238; }
+    .clock-date { font-size: 10.5px; font-weight: 700; color: #5b6e8c; }
+
+    .play-pill-btn {
+      height: 38px;
+      padding: 0 15px;
+      border-radius: 9px;
+      border: 1.5px solid #cf4928;
+      background: #ea5834;
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 900;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .play-pill-btn:hover { background: #f26845; }
+
+    .play-pill-btn.playing {
+      background: #149e77;
+      border-color: #0e8261;
+    }
+  </style>
+</head>
+<body>
+  <div class="tb-viewport">
+  <div class="tb" id="tbLogical">
+    <div class="tb-left">
+      <button class="start-btn" id="btnStart" title="打开系统菜单 (5号键 / A5)">
+        <svg class="tb-icon" viewBox="0 0 24 24"><path d="M4 6h16v2.5H4V6zm0 4.75h16v2.5H4v-2.5zM4 15.5h16V18H4v-2.5z"/></svg>
+        <span>菜单</span>
+      </button>
+      <button class="tb-btn" id="btnShowDesktop" title="最小化全部窗口，回到圆形桌面">
+        <svg class="tb-icon" viewBox="0 0 24 24"><path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm5 14h6v2H9v-2z"/></svg>
+        <span>桌面</span>
+      </button>
+    </div>
+
+    <div class="tb-center" id="taskList">
+      <span class="task-empty">当前无打开窗口</span>
+    </div>
+
+    <div class="tb-right">
+      <div class="ratio-seg" title="切换圆屏默认适配比例">
+        <button class="ratio-btn active" data-zone="circle_4_3">4:3</button>
+        <button class="ratio-btn" data-zone="circle_square">方</button>
+        <button class="ratio-btn" data-zone="circle_wide">宽</button>
+      </div>
+
+      <button class="tb-btn" id="btnGather" title="一键归位全部窗口到当前安全区">
+        <span>归位</span>
+        <span class="badge hidden" id="occBadge">0</span>
+      </button>
+
+      <div class="vol-pill" title="系统音量">
+        <button class="vol-btn" id="btnVolDown">−</button>
+        <button class="vol-btn" id="btnVolMute">静音</button>
+        <button class="vol-btn" id="btnVolUp">+</button>
+      </div>
+
+      <button type="button" class="clock-pill" id="btnSettingsQuick" title="打开系统设置与标定">
+        <span class="clock-time" id="clkTime">--:--</span>
+        <span class="clock-date" id="clkDate">--/--</span>
+      </button>
+
+      <button class="play-pill-btn" id="btnSinmai" title="切换游玩/调试模式">
+        <span id="sinmaiBtnText">游戏模式</span>
+      </button>
+    </div>
+  </div>
+  </div>
+
+  <script src="/static/taskbar.js"></script>
+</body>
+</html>

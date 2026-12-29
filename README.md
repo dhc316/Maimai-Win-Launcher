@@ -1,0 +1,194 @@
+<div align="center">
+
+# Maimai-Win-Launcher
+
+**适用于舞萌手台 Windows 主机的舞萌游戏启动器，避免频繁使用鼠标和键盘，支持触摸屏与按键操作**
+
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=flat-square&logo=windows)](https://github.com/dhc316/Maimai-Win-Launcher)
+[![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![Hardware](https://img.shields.io/badge/Hardware-HDX%20%2F%20mai__pico%2034区触屏%20%2B%208外键-FF5E9C?style=flat-square)](#触屏与外键操作一览)
+[![License](https://img.shields.io/badge/License-MIT--NC-20A88A?style=flat-square)](LICENSE)
+
+</div>
+
+---
+
+在自制舞萌机台 / 手台 Windows 主机上玩游戏，你一定遇到过这些痛点：
+- 机台外壳只露出 **下屏正圆 + 上屏 12:5 矩形**，Windows 任务栏和软件窗口的四个角全被圆框挡死，点不到关闭按钮；
+- 每次换游戏、开工具软件、调音量或关机，都要弯腰去摸鼠标和键盘；
+- 启动器一旦占着触摸串口（`COM3`），进游戏后触摸屏直接失灵；外键映射在键盘模式时，开个记事本还会乱打一串 `qwedcxza`。
+
+**Maimai-Win-Launcher** 就是为此而生的 **Windows 圆屏启动器与机台桌面外壳**：开机直接进入舞萌 DX PRiSM 风格的圆形主界面，**全程只用手台 8 个实体外键和 34 区触摸屏**即可选游戏、启动/关闭任意软件、切换设置甚至重启关机；进入游戏前自动安全释放 COM 串口并切回全屏，退出游戏无缝回归桌面。
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/home_ring1.png" alt="圆形触控主界面（B圈逐圈展开）" width="100%" /><br/>
+      <b>主页 · 1:1 舞萌物理触控分区软件盘</b>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/game_select.png" alt="舞萌 DX 风格选游戏轮播页" width="100%" /><br/>
+      <b>游戏库 · 3D 轮播选游戏页面</b>
+    </td>
+  </tr>
+</table>
+</div>
+
+---
+
+## 核心卖点与功能亮点
+
+### 1. 彻底告别键鼠：8 外键 + 34 区串口触屏全接管
+- **原生适配 HDX / `mai_pico` 串口触控**：默认读取 `COM3`（9600 bps，支持面板内扫描并热切换端口），自动完成握手、5-bit 抗噪帧校验、断流重连与视觉波纹反馈。
+- **8 个实体外键与内圈 `A1~A8` 触控区完全同步**：无论是拍外圈实体键，还是直接摸对应位置的内圈屏幕，都能完成导航、确认、返回、打开/关闭软件与系统菜单操作。
+- **游戏前强制安全释放串口**：无论从游戏库、主页软件还是快捷方式启动已登记游戏，都会先发送 `HALT` 并同步等待句柄彻底关闭 + USB 稳定期完成后才拉起游戏，杜绝游戏抢不到 COM 口的问题。
+- **底层低级键盘钩子防误打字**：拦截 `q w e d c x z a` 防止在记事本/终端里误输入字母；检测到你在打字其他常规字符时自动避让 5 秒，进入游戏或打开面板时自动让出控制权。
+
+### 2. 1:1 还原舞萌传感器排布的渐进式圆屏桌面
+- **严格贴合 34 区传感器几何形状**：中心八边形 `C1·C2` 固定为**游戏库入口**，常用软件按 **第 1 圈 `B1~B8` → 第 2 圈四角 `E2/E4/E6/E8` → 第 3 圈四边菱形 `E1/E3/E5/E7`** 逐圈对称展开，轻触不串区、观感整齐统一。
+- **自适应 9:16 竖屏分辨率**：以 `1080×1920` 为逻辑基准等比缩放，完整兼容 1080P、2K、4K 竖屏与开发调试横屏预览。
+- **支持自由配置游戏与工具软件**：游戏库不限 `Sinmai.exe`，支持任意 `.exe / .bat / .cmd / .lnk`；支持一键扫描导入 Windows 真实桌面快捷方式、自动提取原生图标、管理员权限提权启动，以及自定义壁纸、封面与中心 Logo（内置 4 款舞萌风格 SVG Logo）。
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/images/home_ring3.png" alt="满载16款软件三圈对称排布" width="100%" /><br/>
+      <b>三圈渐进展开（最多 16 个软件）</b>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/images/onboarding.png" alt="首次启动手台交互引导" width="100%" /><br/>
+      <b>首次启动 4 步全手台引导向导</b>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/images/system_panel.png" alt="触屏友好的系统设置菜单面板" width="100%" /><br/>
+      <b>触屏适配菜单（滑动/外键切页）</b>
+    </td>
+  </tr>
+</table>
+</div>
+
+### 3. 窗口防遮挡守护 + 上屏 12:5 现代任务栏
+- **再也不怕软件四角被圆框挡住**：自动将 Windows 系统工作区（`SPI_SETWORKAREA`）锁定在圆屏内接安全矩形内，任何窗口最大化都不会超出可视圆屏，并支持在 **4:3 / 方屏 / 16:9 宽屏 / 上屏 12:5** 之间一键切换。
+- **上屏顶部常驻任务栏**：自动接管被机台挡住的 Windows 底部任务栏，集中提供「系统菜单」「显示桌面」「实时窗口切换（单键移上屏/移圆屏/关闭）」「圆屏比例快切」「一键归位」「音量调节」「游戏/调试模式切换」。
+- **异常退出无损恢复**：所有工作区与原生任务栏改动均落盘原子恢复日志，程序正常退出、进入游玩模式、按下紧急恢复快捷键（`Ctrl + Alt + K`）或异常重启后均可自动还原原版桌面。
+
+<div align="center">
+  <img src="docs/images/top_taskbar.png" alt="上屏顶部12:5现代扁平任务栏" width="100%" /><br/>
+  <sub>上屏顶部常驻任务栏：窗口管理、比例切换、一键归位、音量与游戏模式一目了然</sub>
+</div>
+
+### 4. 开机即用：管理员任务计划自启 & 零干扰游玩联动
+- **可靠提权开机自启**：单文件管理员版通过 Windows 任务计划程序创建当前用户专属登录任务（`HighestAvailable` + 不限时运行），避开传统 `HKCU\Run` 注册表在 UAC 提权程序上失效的坑。
+- **游玩模式自动隐身**：检测到目标游戏进程运行后，自动隐藏启动器外壳与上屏任务栏、归还完整全屏工作区与触摸串口；游戏关闭后自动平滑切回圆屏桌面。
+
+---
+
+## 触屏与外键操作一览
+
+> 外圈 **1～8 号键**按顺时针从右上（约 12:45）起排布，与内圈 **`A1~A8`** 触摸分区动作一一对应：
+
+| 物理外键 | 对应内圈触屏 | 主页功能 | 选游戏页功能 | 系统菜单面板功能 |
+| :---: | :---: | --- | --- | --- |
+| **1 号键** | `A1` | 打开当前选中的软件 | — | — |
+| **8 号键** | `A8` | 关闭当前软件 / 前台窗口 | — | 关闭菜单 |
+| **6 号键 / 3 号键** | `A6` / `A3` | 左 / 右切换选中软件 | 左 / 右切换游戏卡片 | 上一个 / 下一个设置页签 |
+| **5 号键** | `A5` | 打开系统设置菜单 | 返回主页 | 关闭菜单 |
+| **4 号键** | `A4` | 进入选游戏页面 | 确认并启动当前游戏 | — |
+| **中心触控** | `C1` / `C2` | 轻触直达游戏库 | 左右滑动切换游戏 | — |
+| **菜单快捷触控** | `D2` / `E2` | — | — | 右上角轻触关闭菜单 |
+| **软件盘触控** | `B1~B8` / `E1~E8` | 轻触选中对应槽位软件 | `E7/B6` 左切、`E3/B3` 右切 | 顶部 `E8/B8/B1/B2` 直切四页签 |
+
+---
+
+## 快速开始
+
+### 方式一：单文件免 Python 版（推荐机台直接使用）
+1. 从本仓库 Releases 或自行打包获取 `MaimaiCabDock.exe`（单文件绿色免安装，内置 Python 与 WebView2 桥接运行库）。
+2. 将其放入机台本地目录（如 `C:\Apps\Maimai-Win-Launcher\`）直接双击运行（首次运行会请求管理员权限，以便管理置顶窗口、提权启动软件及配置任务计划自启）。
+3. 跟随首次启动的 **4 步引导向导**，用 4/5 号键即可完成桌面快捷方式导入与开机自启设置。
+
+### 方式二：从源码运行 / 自行打包
+
+**环境要求**：Windows 10 / 11、Python 3.12+、已安装 Microsoft Edge WebView2 Runtime（Win11 默认自带）。
+
+```powershell
+# 1. 克隆仓库
+git clone https://github.com/dhc316/Maimai-Win-Launcher.git
+cd Maimai-Win-Launcher
+
+# 2. 安装依赖
+pip install -r requirements.txt
+
+# 3. 启动运行（建议以管理员终端运行）
+python app.py
+# 或双击 start_silent.vbs 无黑框启动 / start_debug.bat 查看控制台日志
+
+# 4. 运行自动化单元测试（全隔离 Mock，不会干扰当前桌面）
+$env:MAIMAI_MOCK_WIN32_ICONS = "1"
+python -m unittest discover -s tests
+
+# 5. 打包为单文件免 Python EXE
+pip install pyinstaller
+python -m PyInstaller --clean --noconfirm --distpath dist/MaimaiCabDock MaimaiCabDock.spec
+```
+
+---
+
+## 默认全局应急快捷键
+
+| 快捷键 | 功能 |
+| --- | --- |
+| `Ctrl + Alt + K` | **紧急恢复**：立即还原 Windows 原生任务栏、恢复完整桌面工作区并释放触摸串口 |
+| `Ctrl + Alt + D` | 手动切换「圆屏桌面模式 / 游玩全屏模式」 |
+| `Ctrl + Alt + G` | 一键将所有打开窗口归位到当前圆屏安全区 |
+| `Ctrl + Alt + T` | 将当前活动窗口移动到上屏 12:5 区域 |
+| `Ctrl + Alt + C` | 将当前活动窗口适配到下屏正圆安全区 |
+| `Ctrl + Alt + H` | 显示 / 隐藏上屏任务栏 |
+
+---
+
+## 项目结构
+
+```text
+Maimai-Win-Launcher/
+├── app.py                  # 主入口：单实例锁、本地回环服务、多窗口 WebView2 调度与标定层
+├── backend/
+│   ├── window_guard.py     # 核心守护：工作区锁定、窗口防遮挡、游玩模式联动、串口交接编排
+│   ├── touch_serial.py     # HDX / mai_pico 34 区串口触屏协议解析、抗噪与安全释放
+│   ├── cabinet_keys.py     # WH_KEYBOARD_LL 低级键盘钩子吞键、防误打字避让与配对状态机
+│   ├── cabinet_io.py       # 机台摇杆 / IO 按键轮询支持
+│   ├── win32_ops.py        # Win32 窗口控制、任务栏显隐、桌面快捷方式扫描与安全启动
+│   ├── autostart.py        # 管理员任务计划程序（打包版）/ 注册表（源码版）开机自启
+│   ├── geometry.py         # 9:16 单屏自适应缩放、圆屏内接安全区与上屏 12:5 几何计算
+│   ├── icon_extract.py     # 原生 Windows .exe / .lnk / .ico 图标提取
+│   ├── config.py           # 原子配置读写与字段校验
+│   └── server.py           # Loopback FastAPI + 有界 WebSocket 事件总线与图片安全校验
+├── frontend/
+│   ├── desktop.html / .js  # 圆屏 + 上屏主桌面、PRiSM 动态背景、选游戏 3D 轮播与新手引导
+│   ├── panel.html / .js    # 触屏/外键友好型系统菜单、软件游戏管理、外观与硬件设置面板
+│   ├── taskbar.html / .js  # 上屏 12:5 顶部任务栏
+│   └── assets/logos/       # 内置舞萌风格矢量 Logo
+├── tests/                  # 206 项隔离单元测试（API、串口协议、窗口守护、几何与配置）
+├── docs/images/            # README 展示截图
+└── MaimaiCabDock.spec      # PyInstaller 单文件管理员版打包配置
+```
+
+---
+
+## 致谢（Acknowledgements）
+
+- 本项目的 **maimai DX PRiSM PLUS 动态星空/云朵/流星/彩虹背景**（`frontend/prism_bg.css` 与 `frontend/assets/maiDecorationBg/`）来自开源项目：
+  **[Mari-2233/maimaiDX-Prism-Plus-Background](https://github.com/Mari-2233/maimaiDX-Prism-Plus-Background)**（MIT License，`Copyright (c) 2025 Mari2233`，原始协议文件完整保留于 [`frontend/assets/maiDecorationBg/LICENSE`](frontend/assets/maiDecorationBg/LICENSE)），感谢原作者的精彩实现与开源分享！
+
+---
+
+## 开源协议（License）
+
+本项目采用 **[MIT Non-Commercial License (MIT-NC)](LICENSE)** 开源协议：
+- 允许个人学习、自制机台/手台使用、修改与非商业分发，须保留原作者版权声明及本协议文本；
+- **禁止未经书面授权用于任何商业用途**（包括但不限于倒卖、捆绑商业整机/付费软件销售、商业机厅营利性部署等）；
+- 第三方参考部分遵循其原有 MIT 协议，完整声明见 [LICENSE](LICENSE)。
+
+> 本项目为爱好者自制的开源桌面启动器工具，与 SEGA 及 maimai 官方无任何从属关系，也不包含、不提供任何受版权保护的游戏本体或资源文件。

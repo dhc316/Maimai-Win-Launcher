@@ -1,0 +1,757 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="sky_light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MaimaiCabDock Panel</title>
+  <link rel="stylesheet" href="/static/theme.css" />
+  <style>
+    :root {
+      --r-shell: 20px;
+      --r-card: 14px;
+      --r-item: 10px;
+      --r-btn: 9px;
+      --ink-strong: #132036;
+      --ink-body: #2c3e5c;
+      --ink-sub: #536685;
+      --line-soft: #d5dfed;
+      --line-card: #cfdbe9;
+      --bg-shell: #eef3f9;
+      --bg-card: #ffffff;
+      --bg-row: #f6f9fd;
+      --blue: #1677ff;
+      --blue-dark: #0e5ec9;
+      --red: #e5484d;
+      --red-dark: #c53439;
+      --orange: #ea5834;
+      --orange-dark: #c94221;
+    }
+
+    html, body {
+      background: var(--bg-shell);
+      color: var(--ink-strong);
+      overflow: hidden;
+    }
+
+    .panel-stage-wrap {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: var(--bg-shell);
+    }
+
+    .panel-shell {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 740px;
+      height: 740px;
+      transform-origin: top left;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-shell);
+      border: 3px solid #ffffff;
+      border-radius: var(--r-shell);
+      overflow: hidden;
+      box-shadow: inset 0 0 0 1px var(--line-soft);
+    }
+
+    /* Big, touch-friendly high-contrast header */
+    .panel-head {
+      height: 76px;
+      padding: 10px 14px;
+      background: #ffffff;
+      border-bottom: 2px solid var(--line-soft);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .nav-pills {
+      flex: 1;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+
+    .nav-pill {
+      height: 52px;
+      padding: 0 10px;
+      border-radius: 12px;
+      border: 2px solid var(--line-soft);
+      background: #f5f8fc;
+      color: var(--ink-body);
+      font-size: 16px;
+      font-weight: 900;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+    }
+
+    .nav-pill:hover {
+      background: #eaf3ff;
+      border-color: #84b8ff;
+      color: var(--blue-dark);
+    }
+
+    .nav-pill.active {
+      background: var(--blue);
+      color: #ffffff;
+      border-color: var(--blue-dark);
+      box-shadow: 0 3px 0 var(--blue-dark);
+    }
+
+    .close-circle {
+      width: 52px;
+      height: 52px;
+      border-radius: 12px;
+      border: 2px solid #f5b8bb;
+      background: #fff2f2;
+      color: var(--red-dark);
+      font-size: 22px;
+      font-weight: 900;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .close-circle:hover { background: var(--red); color: #ffffff; border-color: var(--red-dark); }
+
+    /* Scrollable touch-friendly body */
+    .panel-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px;
+      touch-action: pan-y;
+      -webkit-overflow-scrolling: touch;
+      user-select: none;
+    }
+
+    .panel-body input, .panel-body textarea {
+      user-select: text;
+    }
+
+    /* Footer hint strip for touch/ring controls */
+    .panel-foot {
+      height: 36px;
+      padding: 0 14px;
+      background: #ffffff;
+      border-top: 1.5px solid var(--line-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--ink-sub);
+      flex-shrink: 0;
+    }
+
+    .scroll-controls {
+      display: flex;
+      gap: 6px;
+    }
+
+    .scroll-mini {
+      height: 24px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1.5px solid var(--line-soft);
+      background: #f5f8fc;
+      color: var(--ink-body);
+      font-size: 12px;
+      font-weight: 800;
+    }
+
+    .scroll-mini:hover { background: #e8f2ff; border-color: #7ab3ff; color: var(--blue-dark); }
+
+    .view { display: none; flex-direction: column; gap: 12px; }
+    .view.active { display: flex; }
+
+    .card {
+      background: var(--bg-card);
+      border: 1.5px solid var(--line-card);
+      border-radius: var(--r-card);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .card-title { font-size: 16px; font-weight: 900; color: var(--ink-strong); }
+    .card-sub { font-size: 13px; font-weight: 600; color: var(--ink-sub); margin-top: 2px; }
+
+    input:not([type="checkbox"]):not([type="range"]):not([type="color"]),
+    select,
+    textarea {
+      background: #ffffff;
+      border: 1.5px solid #c5d3e6;
+      border-radius: 8px;
+      padding: 8px 11px;
+      color: var(--ink-strong);
+      font-size: 14px;
+      font-weight: 600;
+      outline: none;
+    }
+
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--blue);
+      box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.14);
+    }
+
+    .btn {
+      height: 38px;
+      padding: 0 14px;
+      border-radius: var(--r-btn);
+      border: 1.5px solid #c5d3e6;
+      background: #ffffff;
+      color: var(--ink-strong);
+      font-size: 13.5px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+
+    .btn:hover { background: #eef5ff; border-color: #7ab3ff; color: var(--blue-dark); }
+    .btn.primary { background: var(--blue); color: #ffffff; border-color: var(--blue-dark); }
+    .btn.primary:hover { background: #2684ff; color: #ffffff; }
+    .btn.pink, .btn.orange { background: var(--orange); color: #ffffff; border-color: var(--orange-dark); }
+    .btn.pink:hover, .btn.orange:hover { background: #f26845; color: #ffffff; }
+    .btn.warn { background: #fff7e6; color: #b45309; border-color: #f4c66c; }
+    .btn.danger { background: #fff1f1; color: var(--red-dark); border-color: #f3b5b8; }
+    .btn.danger:hover { background: var(--red); color: #ffffff; border-color: var(--red-dark); }
+
+    .search-box {
+      width: 100%;
+      height: 44px;
+      border-radius: 10px !important;
+      padding: 0 14px !important;
+      font-size: 15px !important;
+    }
+
+    .list-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 9px;
+    }
+
+    .item-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+      padding: 9px 10px;
+      border-radius: var(--r-item);
+      background: var(--bg-row);
+      border: 1.5px solid var(--line-soft);
+    }
+
+    .item-badge {
+      width: 40px;
+      height: 40px;
+      border-radius: 9px;
+      color: #ffffff;
+      font-weight: 900;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+
+    .item-badge.is-real-icon { background: transparent !important; }
+    .item-badge img { width: 38px; height: 38px; border-radius: 8px; object-fit: contain; display: block; }
+
+    .item-meta { flex: 1; min-width: 0; }
+    .item-meta .name { font-weight: 800; font-size: 14.5px; color: var(--ink-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .item-meta .path { font-size: 12px; color: var(--ink-sub); font-family: var(--font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+
+    .row-btn {
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      border-radius: 8px;
+      flex-shrink: 0;
+    }
+
+    .row-btn svg {
+      width: 16px;
+      height: 16px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2.1;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      display: block;
+    }
+
+    .row-btn.play-icon svg {
+      fill: currentColor;
+      stroke: none;
+      width: 15px;
+      height: 15px;
+    }
+
+    .inline-form {
+      background: #f1f6fd;
+      border: 1.5px dashed #7aaef7;
+      border-radius: 11px;
+      padding: 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .form-row { display: flex; gap: 8px; align-items: center; }
+    .form-row > input { flex: 1; min-width: 0; }
+
+    .shortcut-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      max-height: 168px;
+      overflow-y: auto;
+    }
+
+    .win-sc {
+      padding: 9px 11px;
+      border-radius: var(--r-item);
+      border: 1.5px solid var(--line-soft);
+      background: var(--bg-row);
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .win-sc:hover { border-color: var(--blue); background: #eaf3ff; }
+    .win-sc-name { font-size: 14px; font-weight: 800; color: var(--ink-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .win-sc-ext { font-size: 11.5px; color: var(--ink-sub); font-family: var(--font-mono); }
+
+    .sys-strip { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; }
+    .sys-group { display: flex; gap: 8px; flex-wrap: wrap; }
+
+    .win-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: var(--r-item);
+      background: var(--bg-row);
+      border: 1.5px solid var(--line-soft);
+    }
+
+    .win-item.occluded { background: #fff2f2; border-color: #f3a6a9; }
+
+    .zone-pill { font-size: 12px; font-weight: 800; padding: 3px 8px; border-radius: 6px; margin-right: 7px; }
+    .zone-pill.safe { background: #e3f7ee; color: #0b7a53; }
+    .zone-pill.occ { background: #ffe4e5; color: var(--red-dark); }
+    .zone-pill.min { background: #e6ecf5; color: var(--ink-sub); }
+
+    .theme-grid, .logo-pick-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .theme-card, .logo-pick-card {
+      padding: 11px 8px;
+      border-radius: 12px;
+      border: 2px solid var(--line-soft);
+      background: #ffffff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+    .theme-card.active, .logo-pick-card.active {
+      border-color: var(--blue);
+      background: #eef5ff;
+    }
+    .swatch { width: 100%; height: 50px; border-radius: 8px; }
+    .logo-pick-card img { width: 58px; height: 58px; border-radius: 12px; object-fit: cover; }
+    .theme-name { font-size: 13.5px; font-weight: 800; color: var(--ink-strong); }
+
+    .toggle-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; }
+    .chk-card {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 10px 12px;
+      border-radius: var(--r-item);
+      background: var(--bg-row);
+      border: 1.5px solid var(--line-soft);
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--ink-strong);
+      cursor: pointer;
+    }
+    .chk-card input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--blue); }
+    .mini-chk {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      font-weight: 800;
+      color: var(--ink-body);
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .mini-chk input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--blue); }
+
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .field { display: flex; flex-direction: column; gap: 5px; font-size: 13px; font-weight: 800; color: var(--ink-body); }
+    .field textarea { resize: none; font-family: var(--font-mono); font-size: 13px; }
+
+    .hk-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .hk-item { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+    .hk-item span { width: 88px; color: var(--ink-body); font-weight: 800; flex-shrink: 0; }
+    .hk-item input { flex: 1; min-width: 0; font-family: var(--font-mono); padding: 6px 9px; font-size: 13px; }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 46px;
+      transform: translateX(-50%);
+      background: #132036;
+      color: #ffffff;
+      padding: 10px 18px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 800;
+      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.25);
+      z-index: 999;
+    }
+  </style>
+</head>
+<body>
+  <div class="panel-stage-wrap">
+  <div class="panel-shell" id="panelShell">
+    <header class="panel-head">
+      <nav class="nav-pills">
+        <button class="nav-pill active" data-tab="start">游戏软件</button>
+        <button class="nav-pill" data-tab="windows">窗口管理</button>
+        <button class="nav-pill" data-tab="appearance">外观图标</button>
+        <button class="nav-pill" data-tab="settings">系统设置</button>
+      </nav>
+      <button class="close-circle" id="btnClosePanel" title="关闭面板 (8号键 / 5号键 / 触屏 D2·E2)">✕</button>
+    </header>
+
+    <main class="panel-body" id="panelBody">
+      <!-- VIEW 1: GAMES & APPS -->
+      <section class="view active" id="view-start">
+        <input class="search-box" id="appSearch" type="text" placeholder="搜索游戏、主页软件或桌面快捷方式..." />
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">游戏列表（任意 .exe / .bat / .lnk）</div>
+              <div class="card-sub">启动前自动释放 COM 串口并切回全屏</div>
+            </div>
+            <button class="btn orange" id="btnToggleAddGame">+ 添加游戏</button>
+          </div>
+
+          <div class="inline-form hidden" id="addGameForm">
+            <div class="form-row">
+              <input id="gName" type="text" placeholder="游戏名称" />
+              <input id="gTag" type="text" placeholder="标签 (DX)" style="max-width:96px;" />
+              <input id="gColor" type="color" value="#1677ff" style="width:42px;height:38px;border-radius:8px;border:1.5px solid #c5d3e6;" />
+            </div>
+            <div class="form-row">
+              <input id="gPath" type="text" placeholder="选择 .exe / .bat / .cmd / .lnk" />
+              <button class="btn" id="btnBrowseGameExe">浏览文件</button>
+            </div>
+            <div class="form-row">
+              <input id="gCover" type="text" placeholder="封面图路径（可选）" />
+              <button class="btn" id="btnBrowseGameCover">选封面图</button>
+            </div>
+            <div class="form-row">
+              <input id="gSubtitle" type="text" placeholder="副标题（可选）" />
+              <input id="gWatch" type="text" placeholder="监测进程名（如 Sinmai.exe）" />
+              <label class="mini-chk"><input type="checkbox" id="gAdmin" /><span>管理员</span></label>
+              <button class="btn orange" id="btnSaveGame">保存</button>
+            </div>
+          </div>
+
+          <div class="list-grid" id="gamesList"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">主页软件（最多 16 个，按 B 圈 → E 圈排布）</div>
+            </div>
+            <div class="sys-group">
+              <button class="btn" id="btnImportDesktopApps">扫描桌面导入</button>
+              <button class="btn primary" id="btnToggleAddForm">+ 添加软件</button>
+            </div>
+          </div>
+
+          <div class="inline-form hidden" id="addAppForm">
+            <div class="form-row">
+              <input id="addName" type="text" placeholder="软件名称" />
+              <select id="addLogoPreset" style="width:154px">
+                <option value="">自动提取原图标</option>
+                <option value="preset:prism_star">内置：PRiSM 星徽</option>
+                <option value="preset:dx_rainbow">内置：DX 彩虹</option>
+                <option value="preset:cab_ring">内置：机台光环</option>
+                <option value="preset:pastel_cloud">内置：星月云彩</option>
+              </select>
+              <label class="mini-chk"><input type="checkbox" id="addAdmin" /><span>管理员</span></label>
+            </div>
+            <div class="form-row">
+              <input id="addPath" type="text" placeholder="选择 .exe / .bat / .lnk 或 ms-settings:" />
+              <button class="btn" id="btnBrowseApp">浏览</button>
+            </div>
+            <div class="form-row">
+              <input id="addIconPath" type="text" placeholder="自定义图标图片（可选）" />
+              <button class="btn" id="btnBrowseAppIcon">选图标</button>
+              <button class="btn primary" id="btnConfirmAddApp">保存</button>
+            </div>
+          </div>
+
+          <div class="list-grid" id="pinnedAppsList"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Windows 桌面快捷方式（点击直接运行）</div>
+            <button class="btn" id="btnReloadDesktopSc">重新扫描</button>
+          </div>
+          <div class="shortcut-grid" id="desktopShortcutsGrid"></div>
+        </div>
+
+        <div class="card">
+          <div class="sys-strip">
+            <div class="sys-group">
+              <button class="btn" data-tool="explorer">此电脑</button>
+              <button class="btn" data-tool="taskmgr">任务管理器</button>
+              <button class="btn" data-tool="osk">屏幕键盘</button>
+              <button class="btn" data-tool="wifi">Wi-Fi</button>
+              <button class="btn" data-tool="display">显示</button>
+              <button class="btn" data-tool="sound">声音</button>
+            </div>
+            <div class="sys-group">
+              <button class="btn" id="btnLock">锁屏</button>
+              <button class="btn warn" id="btnRestart">重启</button>
+              <button class="btn danger" id="btnShutdown">关机</button>
+              <button class="btn" id="btnQuit">退出外壳</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: WINDOWS -->
+      <section class="view" id="view-windows">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">窗口归位</div>
+            <button class="btn danger" id="btnEmergency">紧急恢复原生桌面</button>
+          </div>
+          <div class="sys-group">
+            <button class="btn primary" id="btnGatherCircle">拉入圆屏 4:3</button>
+            <button class="btn" id="btnGatherSq">拉入圆方区</button>
+            <button class="btn" id="btnGatherWide">拉入圆宽区</button>
+            <button class="btn" id="btnGatherTop">移到上屏</button>
+            <button class="btn" id="btnTileTop">上屏平铺</button>
+            <button class="btn" id="btnPanelShowDesktop">最小化全部</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">当前运行窗口</div>
+            <button class="btn" id="btnRefreshWin">刷新列表</button>
+          </div>
+          <div id="winManagerList" style="display:flex;flex-direction:column;gap:8px;"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: APPEARANCE -->
+      <section class="view" id="view-appearance">
+        <div class="card">
+          <div class="card-title">动态背景配色</div>
+          <div class="theme-grid">
+            <button class="theme-card" data-theme-pick="sky_light">
+              <div class="swatch" style="background:linear-gradient(135deg,#65f2df,#72bcfe,#eaabff,#ffc5d5)"></div>
+              <span class="theme-name">PRiSM 虹光</span>
+            </button>
+            <button class="theme-card" data-theme-pick="sakura_light">
+              <div class="swatch" style="background:linear-gradient(135deg,#98c7ff,#e5a8ff,#ffb8d9,#ffe0ec)"></div>
+              <span class="theme-name">樱花元气粉</span>
+            </button>
+            <button class="theme-card" data-theme-pick="mint_light">
+              <div class="swatch" style="background:linear-gradient(135deg,#65f2df,#7ad8fa,#9ef2df,#d8faee)"></div>
+              <span class="theme-name">薄荷苏打绿</span>
+            </button>
+            <button class="theme-card" data-theme-pick="mist_gray">
+              <div class="swatch" style="background:linear-gradient(135deg,#7cc4fa,#92bcf5,#bed8f8,#e4effc)"></div>
+              <span class="theme-name">清爽云雾蓝</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">主页中心（C 区游戏库）图标</div>
+              <div class="card-sub" id="centerLogoDisplay">支持内置舞萌 Logo 或本地图片</div>
+            </div>
+            <button class="btn primary" id="btnPickCenterLogo">选本地图片</button>
+          </div>
+          <div class="logo-pick-grid">
+            <button class="logo-pick-card" data-logo-pick="prism_star">
+              <img src="/static/assets/logos/prism_star.svg" alt="PRiSM 星徽" />
+              <span class="theme-name">PRiSM 星徽</span>
+            </button>
+            <button class="logo-pick-card" data-logo-pick="dx_rainbow">
+              <img src="/static/assets/logos/dx_rainbow.svg" alt="DX 彩虹" />
+              <span class="theme-name">DX 彩虹</span>
+            </button>
+            <button class="logo-pick-card" data-logo-pick="cab_ring">
+              <img src="/static/assets/logos/cab_ring.svg" alt="机台光环" />
+              <span class="theme-name">机台光环</span>
+            </button>
+            <button class="logo-pick-card" data-logo-pick="pastel_cloud">
+              <img src="/static/assets/logos/pastel_cloud.svg" alt="星月云彩" />
+              <span class="theme-name">星月云彩</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">自定义本地壁纸</div>
+              <div class="card-sub" id="wpPathDisplay">当前使用默认动态背景</div>
+            </div>
+            <div class="sys-group">
+              <button class="btn primary" id="btnPickWallpaper">选择图片</button>
+              <button class="btn" id="btnClearWallpaper">恢复默认</button>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <span style="font-size:13.5px;color:var(--ink-body);font-weight:800;">壁纸透明度</span>
+            <input type="range" id="rngWpOpacity" min="0.1" max="1.0" step="0.05" value="0.4" style="flex:1;" />
+            <span id="lblWpOpacity" style="font-family:var(--font-mono);font-size:14px;font-weight:800;width:46px;text-align:right;">40%</span>
+          </div>
+
+          <label class="chk-card">
+            <input type="checkbox" id="chkShowTopClock" />
+            <span>上屏显示大时钟与状态栏</span>
+          </label>
+        </div>
+      </section>
+
+      <!-- VIEW 4: SETTINGS & CALIBRATION -->
+      <section class="view" id="view-settings">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">屏幕标定与新手引导</div>
+              <div class="card-sub">微调 9:16 机台框边界，或重新打开首次使用向导</div>
+            </div>
+            <div class="sys-group">
+              <button class="btn" id="btnReplayOnboarding">重看新手引导</button>
+              <button class="btn orange" id="btnOpenCalib">全屏标定</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">系统与外键设置</div>
+          <div class="toggle-list">
+            <label class="chk-card"><input type="checkbox" id="setAutoGuard" /><span>窗口跑偏自动拉回圆屏</span></label>
+            <label class="chk-card"><input type="checkbox" id="setWorkLock" /><span>锁定系统工作区到圆屏内</span></label>
+            <label class="chk-card"><input type="checkbox" id="setHideNativeTb" /><span>隐藏原生底部任务栏</span></label>
+            <label class="chk-card"><input type="checkbox" id="setAutoPlay" /><span>游戏启动自动切游玩模式</span></label>
+            <label class="chk-card"><input type="checkbox" id="setAutostart" /><span>Windows 开机静默自启动</span></label>
+            <label class="chk-card"><input type="checkbox" id="setSwallowKeys" /><span>拦截机台外键（防记事本误打字）</span></label>
+          </div>
+
+          <div class="two-col">
+            <label class="field">
+              <span>默认窗口区域</span>
+              <select id="setWorkZone">
+                <option value="circle_4_3">圆屏 4:3 (838×628)</option>
+                <option value="circle_square">圆屏方区 (740×740)</option>
+                <option value="circle_wide">圆屏 16:9 宽区 (912×513)</option>
+                <option value="top">上屏 12:5 矩形区</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>目标显示器</span>
+              <select id="setMonitor"></select>
+            </label>
+          </div>
+
+          <label class="field">
+            <span>白名单进程（每行一个，不自动移动）</span>
+            <textarea id="setWhitelist" rows="2"></textarea>
+          </label>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">串口触屏 (HDX / mai_pico 34 分区)</div>
+              <div class="card-sub" id="touchStatusText">启动游戏前自动发送 {HALT} 并彻底释放串口</div>
+            </div>
+            <button class="btn" id="btnRefreshPorts">刷新串口</button>
+          </div>
+          <div class="toggle-list">
+            <label class="chk-card"><input type="checkbox" id="setTouchEnabled" /><span>启用串口触屏输入</span></label>
+            <div class="field">
+              <span>波特率</span>
+              <select id="setTouchBaud">
+                <option value="9600">9600 (原厂 / HDX 默认)</option>
+                <option value="115200">115200</option>
+                <option value="38400">38400</option>
+                <option value="57600">57600</option>
+              </select>
+            </div>
+            <div class="field" style="grid-column: 1 / -1;">
+              <span>串口号</span>
+              <select id="setTouchPort">
+                <option value="COM3">COM3</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">全局快捷键</div>
+            <button class="btn primary" id="btnSaveAllSettings">保存全部设置</button>
+          </div>
+          <div class="hk-grid">
+            <div class="hk-item"><span>切调试/游玩</span><input id="hk_toggle_mode" /></div>
+            <div class="hk-item"><span>一键归位</span><input id="hk_gather_all" /></div>
+            <div class="hk-item"><span>窗口→上屏</span><input id="hk_move_active_top" /></div>
+            <div class="hk-item"><span>窗口→圆屏</span><input id="hk_move_active_circle" /></div>
+            <div class="hk-item"><span>显隐顶栏</span><input id="hk_toggle_hud" /></div>
+            <div class="hk-item"><span>紧急恢复</span><input id="hk_emergency_recover" /></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="panel-foot">
+      <span>6/3 号键切页 · 8/5 号键或 D2/E2 触屏关闭 · 面板支持滑动</span>
+      <div class="scroll-controls">
+        <button class="scroll-mini" id="btnScrollUp">▲ 上滑</button>
+        <button class="scroll-mini" id="btnScrollDown">▼ 下滑</button>
+      </div>
+    </footer>
+  </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/panel.js"></script>
+</body>
+</html>

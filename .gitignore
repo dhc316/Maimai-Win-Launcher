@@ -1,0 +1,25 @@
+# Build & packaging outputs
+build/
+dist/
+*.spec.bak
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Runtime config, logs & recovery files (user/cabinet-specific)
+config.json
+recovery_state.json
+*.log
+*.old_*.exe
+
+# Local workflow locks & editor files
+.codex-workflow-lock.json
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

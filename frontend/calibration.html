@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MaimaiCabDock — 1080×1920 机台框实时标定</title>
+  <link rel="stylesheet" href="/static/theme.css" />
+  <style>
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000000;
+    }
+    .calib-stage-wrap {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: #000000;
+    }
+    .calib-logical {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1080px;
+      height: 1920px;
+      transform-origin: top left;
+      background: #0b1120;
+      overflow: hidden;
+    }
+    body.light-bg .calib-logical {
+      background: #eef4fb;
+    }
+    #overlaySvg {
+      position: absolute;
+      inset: 0;
+      width: 1080px;
+      height: 1920px;
+      pointer-events: none;
+    }
+    .calib-hud {
+      position: absolute;
+      top: 68px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 960px;
+      background: rgba(255, 255, 255, 0.95);
+      border: 1px solid rgba(15, 23, 42, 0.12);
+      border-radius: 18px;
+      padding: 14px 16px;
+      box-shadow: 0 16px 40px rgba(15, 23, 42, 0.25);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      z-index: 20;
+    }
+    .hud-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .hud-title {
+      font-size: 15px;
+      font-weight: 800;
+      color: #0f172a;
+    }
+    .hud-sub {
+      font-size: 12px;
+      color: #64748b;
+    }
+    .ctrl-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .nudge-card {
+      background: #f8fafc;
+      border: 1px solid rgba(15, 23, 42, 0.08);
+      border-radius: 12px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .nudge-label {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #475569;
+      white-space: nowrap;
+    }
+    .nudge-val {
+      font-family: "Cascadia Mono", Consolas, monospace;
+      font-size: 13px;
+      font-weight: 800;
+      color: #0284c7;
+      min-width: 40px;
+      text-align: center;
+    }
+    .nudge-btns {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }
+    button {
+      border: 1px solid rgba(15, 23, 42, 0.12);
+      background: #ffffff;
+      color: #0f172a;
+      border-radius: 8px;
+      padding: 4px 8px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    button:hover { border-color: #0ea5e9; background: #e0f2fe; color: #0284c7; }
+    .btn-save {
+      background: #0ea5e9;
+      color: #ffffff;
+      border: none;
+      padding: 7px 16px;
+    }
+    .btn-save:hover { filter: brightness(1.06); background: #0ea5e9; color: #ffffff; }
+    .btn-cancel {
+      background: #fee2e2;
+      border-color: rgba(239, 68, 68, 0.3);
+      color: #b91c1c;
+    }
+    .hud-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .legend {
+      display: flex;
+      gap: 12px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #475569;
+    }
+    .leg-dot {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      margin-right: 4px;
+      vertical-align: middle;
+    }
+    .foot-btns { display: flex; gap: 8px; }
+  </style>
+</head>
+<body>
+  <div class="calib-stage-wrap">
+  <div class="calib-logical" id="calibLogical">
+  <svg id="overlaySvg" xmlns="http://www.w3.org/2000/svg"></svg>
+
+  <div class="calib-hud">
+    <div class="hud-head">
+      <div>
+        <div class="hud-title">机台物理框实时对齐标定（面板固定在上屏 12:5 可见区内）</div>
+        <div class="hud-sub">微调青色上屏框与洋红下圆环使其贴合实体机台边框。ESC 取消退出。</div>
+      </div>
+      <button id="btnToggleBg">切换浅色/高对比底色</button>
+    </div>
+
+    <div class="ctrl-grid">
+      <div class="nudge-card">
+        <span class="nudge-label">上屏高度 (12:5=450)</span>
+        <div class="nudge-btns">
+          <button data-key="top_h" data-delta="-10">-10</button>
+          <button data-key="top_h" data-delta="-2">-2</button>
+          <span class="nudge-val" id="val_top_h">450</span>
+          <button data-key="top_h" data-delta="2">+2</button>
+          <button data-key="top_h" data-delta="10">+10</button>
+        </div>
+      </div>
+
+      <div class="nudge-card">
+        <span class="nudge-label">上屏顶部 Y 偏移</span>
+        <div class="nudge-btns">
+          <button data-key="top_y" data-delta="-5">-5</button>
+          <button data-key="top_y" data-delta="-1">-1</button>
+          <span class="nudge-val" id="val_top_y">0</span>
+          <button data-key="top_y" data-delta="1">+1</button>
+          <button data-key="top_y" data-delta="5">+5</button>
+        </div>
+      </div>
+
+      <div class="nudge-card">
+        <span class="nudge-label">顶部任务栏高度</span>
+        <div class="nudge-btns">
+          <button data-key="dock_h" data-delta="-4">-4</button>
+          <span class="nudge-val" id="val_dock_h">56</span>
+          <button data-key="dock_h" data-delta="4">+4</button>
+        </div>
+      </div>
+
+      <div class="nudge-card">
+        <span class="nudge-label">下圆圆心 X</span>
+        <div class="nudge-btns">
+          <button data-key="cx" data-delta="-5">-5</button>
+          <button data-key="cx" data-delta="-1">-1</button>
+          <span class="nudge-val" id="val_cx">540</span>
+          <button data-key="cx" data-delta="1">+1</button>
+          <button data-key="cx" data-delta="5">+5</button>
+        </div>
+      </div>
+
+      <div class="nudge-card">
+        <span class="nudge-label">下圆圆心 Y</span>
+        <div class="nudge-btns">
+          <button data-key="cy" data-delta="-10">-10</button>
+          <button data-key="cy" data-delta="-2">-2</button>
+          <span class="nudge-val" id="val_cy">1380</span>
+          <button data-key="cy" data-delta="2">+2</button>
+          <button data-key="cy" data-delta="10">+10</button>
+        </div>
+      </div>
+
+      <div class="nudge-card">
+        <span class="nudge-label">下圆半径 R / 内边距</span>
+        <div class="nudge-btns">
+          <button data-key="r" data-delta="-4">R-</button>
+          <span class="nudge-val" id="val_r">540</span>
+          <button data-key="r" data-delta="4">R+</button>
+          <button data-key="margin" data-delta="-4">边-</button>
+          <span class="nudge-val" id="val_margin">16</span>
+          <button data-key="margin" data-delta="4">边+</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="hud-foot">
+      <div class="legend">
+        <span><i class="leg-dot" style="background:#0ea5e9"></i>上屏 &amp; 圆内 4:3 默认区</span>
+        <span><i class="leg-dot" style="background:#f43f8e"></i>下屏正圆边框</span>
+        <span><i class="leg-dot" style="background:#10b981"></i>圆内方区</span>
+        <span><i class="leg-dot" style="background:#f59e0b"></i>圆内 16:9 宽区</span>
+      </div>
+      <div class="foot-btns">
+        <button id="btnReset">恢复默认</button>
+        <button class="btn-cancel" id="btnCancel">取消退出</button>
+        <button class="btn-save" id="btnSave">保存并关闭</button>
+      </div>
+    </div>
+  </div>
+  </div>
+  </div>
+
+  <script src="/static/calibration.js"></script>
+</body>
+</html>

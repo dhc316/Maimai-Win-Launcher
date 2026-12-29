@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="pBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#53e8dc"/>
+      <stop offset="48%" stop-color="#68b6ff"/>
+      <stop offset="100%" stop-color="#d892ff"/>
+    </linearGradient>
+    <linearGradient id="pStar" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="65%" stop-color="#e8fbff"/>
+      <stop offset="100%" stop-color="#ffe2f2"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#pBg)"/>
+  <rect x="10" y="10" width="108" height="108" rx="24" fill="none" stroke="#ffffff" stroke-width="4" stroke-opacity="0.9"/>
+  <polygon points="64,18 96,31 110,64 96,97 64,110 32,97 18,64 32,31" fill="#ffffff" fill-opacity="0.18" stroke="#ffffff" stroke-width="2.5" stroke-opacity="0.7"/>
+  <path d="M64 24 L74 52 L102 64 L74 76 L64 104 L54 76 L26 64 L54 52 Z" fill="url(#pStar)"/>
+  <circle cx="64" cy="64" r="11" fill="#52c5f8" stroke="#ffffff" stroke-width="4"/>
+  <circle cx="94" cy="34" r="5" fill="#fff4a3"/>
+  <circle cx="34" cy="94" r="4" fill="#ffb8db"/>
+</svg>

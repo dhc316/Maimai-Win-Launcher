@@ -1,0 +1,417 @@
+/* maimai DX PRiSM PLUS Dynamic Animated Background
+ * Adapted from Mari-2233/maimaiDX-Prism-Plus-Background (MIT License)
+ * Tailored for dual-zone cabinet layout: 1080x450 top 12:5 sub-screen + 1080x1080 circular main screen.
+ */
+
+.prism-bg {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+  background-image: var(--prism-sky-gradient);
+  background-size: 100% 118%;
+  animation: prismSkyBreath 14s ease-in-out infinite;
+}
+
+.prism-bg .prism-pattern {
+  position: absolute;
+  inset: -64px;
+  background: url("/static/assets/maiDecorationBg/bg_pattern.png") repeat 0 0 / 52px 52px;
+  mix-blend-mode: overlay;
+  opacity: 0.72;
+  animation: prismPatternDrift 22s linear infinite;
+  will-change: transform;
+}
+
+.prism-bg .prism-shines-bg {
+  position: absolute;
+  inset: 0;
+  background: url("/static/assets/maiDecorationBg/pc/bg_shines.png") repeat center 18px / 1080px auto;
+  opacity: 0.85;
+}
+
+/* Shimmering Auroras */
+.prism-bg .prism-auroras {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 290px;
+  background: url("/static/assets/maiDecorationBg/pc/aurora.png") repeat-x 0 100% / 3196px auto;
+  opacity: 0.78;
+  animation: prismAuroraPulse 18s ease-in-out infinite;
+}
+
+.prism-bg .prism-aurora-layer {
+  position: absolute;
+  left: 0;
+  width: 3196px;
+  background: url("/static/assets/maiDecorationBg/pc/aurora.png") repeat-x 0 0 / 3196px auto;
+  will-change: transform, opacity;
+}
+
+.prism-bg .prism-aurora-front {
+  top: -120px;
+  height: 360px;
+  opacity: 0.45;
+  animation: prismAuroraDrift 90s linear infinite;
+}
+
+.prism-bg .prism-aurora-back {
+  top: -150px;
+  height: 220px;
+  opacity: 0.38;
+  animation: prismAuroraDrift 68s linear infinite reverse;
+}
+
+/* Gently Rocking Crescent Moon */
+.prism-bg .prism-moon {
+  position: absolute;
+  background: url("/static/assets/maiDecorationBg/moon.png") no-repeat center / contain;
+  animation: prismMoonSway 6.5s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+/* Twinkling Diamond & Star Shines */
+.prism-bg .prism-shine {
+  position: absolute;
+  background-size: contain;
+  background-repeat: no-repeat;
+  will-change: transform, opacity;
+}
+
+.prism-bg .prism-diamond {
+  width: 22px;
+  height: 22px;
+  animation: prismDiamondTwinkle 3.2s linear infinite;
+}
+
+.prism-bg .prism-diamond.white {
+  background-image: url("/static/assets/maiDecorationBg/shine/diamond_white.png");
+}
+
+.prism-bg .prism-diamond.pink {
+  background-image: url("/static/assets/maiDecorationBg/shine/diamond_pink.png");
+}
+
+.prism-bg .prism-diamond.yellow {
+  background-image: url("/static/assets/maiDecorationBg/shine/diamond_yellow.png");
+}
+
+.prism-bg .prism-star {
+  width: 30px;
+  height: 30px;
+  opacity: 0;
+  animation: prismStarSpin 3.4s linear infinite;
+}
+
+.prism-bg .prism-star.white {
+  background-image: url("/static/assets/maiDecorationBg/shine/star_white.png");
+}
+
+.prism-bg .prism-star.yellow {
+  background-image: url("/static/assets/maiDecorationBg/shine/star_yellow.png");
+}
+
+.prism-bg .prism-star.pink {
+  background-image: url("/static/assets/maiDecorationBg/shine/star_pink.png");
+}
+
+/* Shooting Stars */
+.prism-bg .prism-shooting-star {
+  position: absolute;
+  opacity: 0;
+  animation: prismShootingStar 3.4s linear infinite;
+  will-change: transform, opacity;
+}
+
+.prism-bg .prism-shooting-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.prism-bg .prism-shooting-head,
+.prism-bg .prism-shooting-tail {
+  position: absolute;
+  background-size: contain;
+  background-repeat: no-repeat;
+}
+
+.prism-bg .prism-shooting-head {
+  bottom: 0;
+  left: 0;
+  width: 15%;
+  height: 15%;
+  background-image: url("/static/assets/maiDecorationBg/shooting_star/head.png");
+  animation: prismHeadSpin 2.2s linear infinite;
+}
+
+.prism-bg .prism-shooting-head.pink {
+  background-image: url("/static/assets/maiDecorationBg/shooting_star/head_pink.png");
+}
+
+.prism-bg .prism-shooting-head.green {
+  background-image: url("/static/assets/maiDecorationBg/shooting_star/head_green.png");
+}
+
+.prism-bg .prism-shooting-tail {
+  top: 0;
+  right: 0;
+  width: 91%;
+  height: 91%;
+  background-image: url("/static/assets/maiDecorationBg/shooting_star/tail.png");
+}
+
+.prism-bg .prism-shooting-tail.pink {
+  background-image: url("/static/assets/maiDecorationBg/shooting_star/tail_pink.png");
+}
+
+.prism-bg .prism-shooting-tail.green {
+  background-image: url("/static/assets/maiDecorationBg/shooting_star/tail_green.png");
+}
+
+/* Layered Parallax Clouds */
+.prism-bg .prism-cloud {
+  position: absolute;
+  background-size: contain;
+  background-repeat: no-repeat;
+  will-change: transform, opacity;
+}
+
+.prism-bg .prism-cloud.back-left {
+  background-image: url("/static/assets/maiDecorationBg/pc/cloud/back_left.png");
+  animation: prismCloudDrift 20s ease-in-out infinite alternate;
+}
+
+.prism-bg .prism-cloud.back-center {
+  background-image: url("/static/assets/maiDecorationBg/pc/cloud/back_center.png");
+  animation: prismCloudDrift 24s ease-in-out infinite alternate-reverse;
+}
+
+.prism-bg .prism-cloud.back-right {
+  background-image: url("/static/assets/maiDecorationBg/pc/cloud/back_right.png");
+  animation: prismCloudDrift 22s ease-in-out infinite alternate;
+}
+
+.prism-bg .prism-cloud.front-left {
+  background-image: url("/static/assets/maiDecorationBg/pc/cloud/front_left.png");
+  animation: prismCloudDrift 16s ease-in-out infinite alternate-reverse;
+}
+
+.prism-bg .prism-cloud.front-center {
+  background-image: url("/static/assets/maiDecorationBg/pc/cloud/front_center.png");
+  animation: prismCloudDrift 18s ease-in-out infinite alternate;
+}
+
+.prism-bg .prism-cloud.front-right {
+  background-image: url("/static/assets/maiDecorationBg/pc/cloud/front_right.png");
+  animation: prismCloudDrift 19s ease-in-out infinite alternate-reverse;
+}
+
+/* Rainbow & Cloud Arch */
+.prism-bg .prism-rainbow-back {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  background: url("/static/assets/maiDecorationBg/sp/rainbow_back.png") no-repeat center / contain;
+  opacity: 0.72;
+}
+
+.prism-bg .prism-rainbow {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  background: url("/static/assets/maiDecorationBg/pc/rainbow.png") no-repeat center / contain;
+  clip-path: polygon(0 0, 0 0, 0 100%, 0 100%);
+  animation: prismRainbowReveal 1.7s cubic-bezier(0.22, 1, 0.36, 1) forwards, prismRainbowGlow 6s ease-in-out 1.8s infinite;
+}
+
+.prism-bg .prism-rainbow-bottom {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  background: url("/static/assets/maiDecorationBg/pc/cloud/rainbow_bottom.png") no-repeat center / contain;
+  animation: prismRainbowBottomReveal 1.7s cubic-bezier(0.22, 1, 0.36, 1) forwards, prismRainbowFloat 8s ease-in-out 1.8s infinite;
+}
+
+/* Floating PRiSM Light Bokeh Orbs */
+.prism-bg .prism-bokeh {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  filter: blur(2px);
+  opacity: 0;
+  animation: prismBokehFloat 11s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.prism-bg .prism-bokeh.aqua {
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.92) 0%, rgba(101, 242, 223, 0.45) 45%, rgba(101, 242, 223, 0) 75%);
+}
+
+.prism-bg .prism-bokeh.lavender {
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.92) 0%, rgba(211, 161, 255, 0.45) 45%, rgba(211, 161, 255, 0) 75%);
+}
+
+.prism-bg .prism-bokeh.pink {
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.92) 0%, rgba(255, 168, 206, 0.45) 45%, rgba(255, 168, 206, 0) 75%);
+}
+
+.prism-bg .prism-bottom-clouds {
+  position: absolute;
+  bottom: -10px;
+  left: -60px;
+  width: 1200px;
+  height: 155px;
+  background: url("/static/assets/maiDecorationBg/sp/bottom_clouds.png") repeat-x bottom / 640px auto;
+  opacity: 0.92;
+  animation: prismBottomClouds 28s ease-in-out infinite alternate;
+}
+
+/* ===== CIRCLE-SPECIFIC COMPOSITION (1080 x 1080) ===== */
+.prism-bg.is-circle .prism-moon {
+  top: 76px;
+  left: 192px;
+  width: 146px;
+  height: 146px;
+  opacity: 0.96;
+}
+
+.prism-bg.is-circle .prism-rainbow-back {
+  bottom: 130px;
+  width: 1020px;
+  height: 360px;
+}
+
+.prism-bg.is-circle .prism-rainbow {
+  bottom: 186px;
+  width: 820px;
+  height: 430px;
+}
+
+.prism-bg.is-circle .prism-rainbow-bottom {
+  bottom: 52px;
+  width: 1200px;
+  height: 225px;
+}
+
+/* ===== TOP 12:5 SUB-SCREEN COMPOSITION (1080 x 450) ===== */
+.prism-bg.is-top .prism-auroras {
+  height: 210px;
+  opacity: 0.78;
+}
+
+.prism-bg.is-top .prism-moon {
+  top: 62px;
+  left: 24px;
+  width: 104px;
+  height: 104px;
+  opacity: 0.92;
+}
+
+.prism-bg.is-top .prism-rainbow {
+  bottom: -48px;
+  width: 680px;
+  height: 290px;
+  opacity: 0.42;
+}
+
+.prism-bg.is-top .prism-bottom-clouds {
+  bottom: -24px;
+  height: 112px;
+  opacity: 0.88;
+}
+
+/* ===== KEYFRAMES ===== */
+@keyframes prismSkyBreath {
+  0%, 100% { background-position: 50% 0%; }
+  50% { background-position: 50% 100%; }
+}
+
+@keyframes prismPatternDrift {
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(-52px, 52px, 0); }
+}
+
+@keyframes prismAuroraPulse {
+  0%, 100% { opacity: 0.85; }
+  50% { opacity: 0.56; }
+}
+
+@keyframes prismAuroraDrift {
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(-50%, 0, 0); }
+}
+
+@keyframes prismMoonSway {
+  0% { transform: rotate(-6deg) scale(1); }
+  100% { transform: rotate(16deg) scale(1.03); }
+}
+
+@keyframes prismDiamondTwinkle {
+  0%, 74%, 100% { transform: scaleX(1) scaleY(1); opacity: 0.95; }
+  86% { transform: scaleX(0.05) scaleY(1.08); opacity: 0.5; }
+}
+
+@keyframes prismStarSpin {
+  0%, 100% { opacity: 0; transform: rotate(0deg) scale(0.7); }
+  22% { opacity: 1; transform: rotate(140deg) scale(1.05); }
+  48% { opacity: 0; transform: rotate(360deg) scale(0.75); }
+}
+
+@keyframes prismShootingStar {
+  0% { transform: translate3d(0, 0, 0); opacity: 0; }
+  12%, 28% { opacity: 0.96; }
+  46%, 100% { transform: translate3d(-115%, 115%, 0); opacity: 0; }
+}
+
+@keyframes prismHeadSpin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(-360deg); }
+}
+
+@keyframes prismCloudDrift {
+  0% { transform: translate3d(-24px, 0, 0); opacity: 0.86; }
+  50% { opacity: 0.98; }
+  100% { transform: translate3d(34px, -6px, 0); opacity: 0.88; }
+}
+
+@keyframes prismBottomClouds {
+  0% { transform: translate3d(-20px, 0, 0); }
+  100% { transform: translate3d(24px, 0, 0); }
+}
+
+@keyframes prismRainbowReveal {
+  0% {
+    clip-path: polygon(0 0, 0 0, 0 100%, 0 100%);
+    transform: translateX(-50%) scale(0.88);
+  }
+  100% {
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
+    transform: translateX(-50%) scale(1);
+  }
+}
+
+@keyframes prismRainbowBottomReveal {
+  0% { transform: translateX(-50%) scale(0.92); opacity: 0.4; }
+  100% { transform: translateX(-50%) scale(1); opacity: 0.96; }
+}
+
+@keyframes prismRainbowGlow {
+  0%, 100% { filter: brightness(1) saturate(1); transform: translateX(-50%) scale(1); }
+  50% { filter: brightness(1.08) saturate(1.12); transform: translateX(-50%) scale(1.018); }
+}
+
+@keyframes prismRainbowFloat {
+  0%, 100% { transform: translateX(-50%) translateY(0); }
+  50% { transform: translateX(-50%) translateY(-5px); }
+}
+
+@keyframes prismBokehFloat {
+  0% { transform: translate3d(0, 36px, 0) scale(0.65); opacity: 0; }
+  22% { opacity: 0.85; }
+  78% { opacity: 0.72; }
+  100% { transform: translate3d(22px, -96px, 0) scale(1.15); opacity: 0; }
+}
