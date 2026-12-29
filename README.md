@@ -7,7 +7,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=flat-square&logo=windows)](https://github.com/dhc316/Maimai-Win-Launcher)
 [![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![Hardware](https://img.shields.io/badge/Hardware-34区串口触屏%20%2B%208外键%20(HDX已实测)-FF5E9C?style=flat-square)](#触屏与外键操作一览)
-[![License](https://img.shields.io/badge/License-MIT--NC-20A88A?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-20A88A?style=flat-square)](LICENSE)
 
 </div>
 
@@ -194,9 +194,11 @@ Maimai-Win-Launcher/
 
 ## 开源协议（License）
 
-本项目采用 **[MIT Non-Commercial License (MIT-NC)](LICENSE)** 开源协议：
-- 允许个人学习、自制机台/手台使用、修改与非商业分发，须保留原作者版权声明及本协议文本；
-- **禁止未经书面授权用于任何商业用途**（包括但不限于倒卖、捆绑商业整机/付费软件销售、商业机厅营利性部署等）；
-- 第三方参考部分遵循其原有 MIT 协议，完整声明见 [LICENSE](LICENSE)。
+本项目采用国际标准 **[CC BY-NC-SA 4.0（署名-非商业性使用-相同方式共享 4.0 国际许可协议）](LICENSE)**：
+
+- **必须署名（BY）**：任何个人或项目在使用、借鉴、修改或分发本项目代码与资源时，**必须显著注明原作者（`dhc316`）与原仓库出处链接（`https://github.com/dhc316/Maimai-Win-Launcher`）**；
+- **禁止商业用途（NC）**：**严禁未经书面授权用于任何商业用途**（包括但不限于倒卖、捆绑商业手台/整机或付费软件销售、商业机厅营利性部署等）；
+- **相同方式共享（SA）**：基于本项目进行修改或二次创作并对外发布时，必须继续遵循相同的 **CC BY-NC-SA 4.0** 协议开源。
+- 第三方背景组件遵循其原有 MIT 许可，完整版权声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 > 本项目为爱好者自制的开源桌面启动器工具，与 SEGA 及 maimai 官方无任何从属关系，也不包含、不提供任何受版权保护的游戏本体或资源文件。
