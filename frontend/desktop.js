@@ -1168,6 +1168,21 @@
       else if (ts.connected) chipTouch.textContent = `${ts.port} 已连接`;
       else chipTouch.textContent = `${ts.port || "COM3"} 待连接`;
     }
+
+    const hi = st.hid_input || {};
+    const chipHidWrap = $("chipHidWrap");
+    const chipHid = $("chipHid");
+    if (chipHidWrap && chipHid) {
+      const devs = Array.isArray(hi.connected_devices) ? hi.connected_devices : [];
+      if (hi.enabled && (hi.connected || hi.released)) {
+        chipHidWrap.classList.remove("hidden");
+        if (hi.released) chipHid.textContent = "已释放";
+        else if (devs.length) chipHid.textContent = `${devs[0].name || devs[0].profile} 已连接`;
+        else chipHid.textContent = "已连接";
+      } else {
+        chipHidWrap.classList.add("hidden");
+      }
+    }
   }
 
   function connectWS() {

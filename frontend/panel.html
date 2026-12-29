@@ -699,7 +699,7 @@
         <div class="card">
           <div class="card-head">
             <div>
-              <div class="card-title">串口触屏 (HDX / mai_pico 34 分区)</div>
+              <div class="card-title">串口触屏 (标准 34 分区)</div>
               <div class="card-sub" id="touchStatusText">启动游戏前自动发送 {HALT} 并彻底释放串口</div>
             </div>
             <button class="btn" id="btnRefreshPorts">刷新串口</button>
@@ -722,6 +722,32 @@
               </select>
             </div>
           </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">原生 USB HID 输入 (IO4 / Maimoller mmlio / ADX / NPro)</div>
+              <div class="card-sub" id="hidStatusText">启动游戏前自动释放全部 HID 句柄，绝不与游戏冲突</div>
+            </div>
+            <button class="btn" id="btnScanHid">扫描设备</button>
+          </div>
+          <div class="toggle-list">
+            <label class="chk-card"><input type="checkbox" id="setHidEnabled" /><span>启用原生 USB HID 机台输入</span></label>
+            <div class="field">
+              <span>监听玩家位</span>
+              <select id="setHidPlayer">
+                <option value="1">1P（单屏默认）</option>
+                <option value="2">2P</option>
+                <option value="0">1P + 2P 全部</option>
+              </select>
+            </div>
+            <label class="chk-card"><input type="checkbox" id="setHidSegaIo4" /><span>SEGA IO4 (0CA3:0021)</span></label>
+            <label class="chk-card"><input type="checkbox" id="setHidMaimoller" /><span>Maimoller / mmlio (按键+34区触屏)</span></label>
+            <label class="chk-card"><input type="checkbox" id="setHidAdx" /><span>ADX / NDX HID</span></label>
+            <label class="chk-card"><input type="checkbox" id="setHidNpro" /><span>NPro DX HID</span></label>
+          </div>
+          <div id="hidDevicesList" style="margin-top:8px;font-size:12.5px;color:var(--ink-muted);"></div>
         </div>
 
         <div class="card">

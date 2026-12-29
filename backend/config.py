@@ -67,6 +67,15 @@ DEFAULT_CONFIG = {
         "send_stat_on_open": True,
         "send_halt_on_close": True,
     },
+    "hid_input": {
+        "enabled": True,
+        "player": 1,  # 0: both players
+        "hotplug_interval_ms": 1000,
+        "release_settle_ms": 120,
+        "profiles": {
+            "sega_io4": True, "maimoller": True, "adx_hid": True, "npro_dx": True,
+        },
+    },
     "cabinet_buttons": {
         "enabled": True,
         "swallow_keys": True,
@@ -156,6 +165,16 @@ def _validate(config: dict) -> None:
     sensor["port"] = sensor["port"].upper()
     if not 1200 <= sensor["baudrate"] <= 4_000_000:
         raise ValueError("Invalid touch_sensor.baudrate")
+    hid = config["hid_input"]
+    if hid["player"] not in (0, 1, 2):
+        raise ValueError("Invalid hid_input.player")
+    if not 200 <= hid["hotplug_interval_ms"] <= 10000:
+        raise ValueError("Invalid hid_input.hotplug_interval_ms")
+    if not 0 <= hid["release_settle_ms"] <= 2000:
+        raise ValueError("Invalid hid_input.release_settle_ms")
+    # _check_types validates all known fields, including strict bool vs int.
+    if hid["profiles"].keys() != DEFAULT_CONFIG["hid_input"]["profiles"].keys():
+        raise ValueError("Unknown hid_input.profiles entry")
     for key, action in config["cabinet_buttons"]["bindings"].items():
         if not all(isinstance(s, str) and s.strip() for s in (key, action)):
             raise ValueError("Expected non-empty cabinet button keys and actions")

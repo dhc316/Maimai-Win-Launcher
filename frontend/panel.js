@@ -299,6 +299,22 @@
       else statusEl.textContent = `等待连接 ${ts.port || "COM3"}${ts.last_error ? " · " + ts.last_error : ""}`;
     }
 
+    const hi = st.hid_input || {};
+    const hidStatusEl = $("hidStatusText");
+    if (hidStatusEl) {
+      const devs = Array.isArray(hi.connected_devices) ? hi.connected_devices : [];
+      if (!hi.enabled) {
+        hidStatusEl.textContent = "原生 USB HID 输入已关闭";
+      } else if (hi.released) {
+        hidStatusEl.textContent = `已安全释放 HID 句柄（原因：${hi.release_reason || "游戏模式"}）`;
+      } else if (hi.connected && devs.length) {
+        const names = devs.map((d) => `${d.name || d.profile}${d.player ? ` (${d.player}P)` : ""}`).join("、");
+        hidStatusEl.textContent = `已连接：${names} · 启动游戏前自动释放`;
+      } else {
+        hidStatusEl.textContent = `等待热插拔检测 IO4 / Maimoller / ADX / NPro${hi.last_error ? " · " + hi.last_error : ""}`;
+      }
+    }
+
     if (syncForms) {
       $("setAutoGuard").checked = !!cfg.auto_guard_enabled;
       $("setWorkLock").checked = !!cfg.work_area_lock_enabled;
@@ -312,6 +328,14 @@
       if ($("setTouchEnabled")) $("setTouchEnabled").checked = tsc.enabled !== false;
       if ($("setTouchBaud")) $("setTouchBaud").value = String(tsc.baudrate || 9600);
       renderSerialPorts(tsc.port || "COM3");
+      const hic = cfg.hid_input || {};
+      const hip = hic.profiles || {};
+      if ($("setHidEnabled")) $("setHidEnabled").checked = hic.enabled !== false;
+      if ($("setHidPlayer")) $("setHidPlayer").value = String(hic.player ?? 1);
+      if ($("setHidSegaIo4")) $("setHidSegaIo4").checked = hip.sega_io4 !== false;
+      if ($("setHidMaimoller")) $("setHidMaimoller").checked = hip.maimoller !== false;
+      if ($("setHidAdx")) $("setHidAdx").checked = hip.adx_hid !== false;
+      if ($("setHidNpro")) $("setHidNpro").checked = hip.npro_dx !== false;
       const hk = cfg.hotkeys || {};
       Object.keys(hk).forEach((k) => {
         const inp = $(`hk_${k}`);
@@ -845,6 +869,22 @@
       showToast(`已扫描到 ${state.serialPorts.length} 个串口`);
     });
 
+    $("btnScanHid")?.addEventListener("click", async () => {
+      try {
+        const res = await api("/api/hid-devices");
+        const devs = res.devices || [];
+        const box = $("hidDevicesList");
+        if (box) {
+          box.textContent = devs.length
+            ? "已检测到：" + devs.map((d) => `${d.name || d.profile} (${d.vid}:${d.pid}${d.player ? ` · ${d.player}P` : ""})`).join("  |  ")
+            : "当前未检测到已连接的 IO4 / Maimoller / ADX / NPro HID 设备";
+        }
+        showToast(devs.length ? `已检测到 ${devs.length} 个 HID 机台设备` : "未检测到受支持的 HID 设备");
+      } catch (e) {
+        showToast(e.message || "扫描 HID 设备失败");
+      }
+    });
+
     $("btnSaveAllSettings").addEventListener("click", async () => {
       const wl = $("setWhitelist").value
         .split(/\r?\n/)
@@ -868,6 +908,16 @@
             enabled: $("setTouchEnabled") ? $("setTouchEnabled").checked : true,
             port: $("setTouchPort") ? $("setTouchPort").value : "COM3",
             baudrate: Number($("setTouchBaud") ? $("setTouchBaud").value : 9600),
+          },
+          hid_input: {
+            enabled: $("setHidEnabled") ? $("setHidEnabled").checked : true,
+            player: Number($("setHidPlayer") ? $("setHidPlayer").value : 1),
+            profiles: {
+              sega_io4: $("setHidSegaIo4") ? $("setHidSegaIo4").checked : true,
+              maimoller: $("setHidMaimoller") ? $("setHidMaimoller").checked : true,
+              adx_hid: $("setHidAdx") ? $("setHidAdx").checked : true,
+              npro_dx: $("setHidNpro") ? $("setHidNpro").checked : true,
+            },
           },
           hotkeys: {
             toggle_mode: $("hk_toggle_mode").value.trim(),

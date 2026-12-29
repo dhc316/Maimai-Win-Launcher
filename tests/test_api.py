@@ -46,7 +46,7 @@ class ApiTests(unittest.TestCase):
             "game_running", "active_game_names",
             "mode", "sinmai_running", "sinmai_pids", "auto_guard_enabled", "work_area_locked",
             "hud_expanded", "hud_visible", "fullscreen_yielding", "calibration_open",
-            "autostart_enabled", "touch_sensor",
+            "autostart_enabled", "touch_sensor", "hid_input",
             "occluded_count", "window_count", "zones", "config", "hotkeys_status",
             "panel_open", "panel_tab", "native_taskbar_hidden", "desktop_visible", "work_area_zone"})
         self.assertEqual(status["work_area_zone"], "circle_4_3")
@@ -72,6 +72,21 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(reset["sinmai"]["exe_path"], "test.exe")
         self.assertEqual(reset["dock_bar"]["height"], 56)
         self.assertEqual(self.post("config/reset", {"keep_paths": False})["config"], DEFAULT_CONFIG)
+
+    def test_hid_devices_and_status(self):
+        devices = [dict(profile="maimoller", path="MI_00", player=2, vid=0x0E8F, pid=0x1224)]
+        with patch.object(self.guard.hid_service, "scan_supported_devices", return_value=devices) as scan:
+            response = self.client.get("/api/hid-devices")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), {"devices": devices})
+            scan.assert_called_once_with()
+        self.assertEqual(self.client.get("/api/status").json()["hid_input"], dict(
+            enabled=True, connected=False, connected_devices=[], released=True,
+            release_reason="", last_error=""))
+        self.assertEqual(self.client.put("/api/config", json={"hid_input": {"player": True}}).status_code, 400)
+        changed = self.client.put("/api/config", json={"hid_input": {"enabled": False}}).json()
+        self.assertFalse(changed["hid_input"]["enabled"])
+        self.assertEqual(changed["config"]["hid_input"]["player"], 1)
 
     def test_serial_ports(self):
         self.service.list_serial_ports.return_value = ["COM3", "COM12"]

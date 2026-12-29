@@ -198,6 +198,10 @@ def create_app(service: WindowGuardService, frontend_dir: Path | None = None) ->
     def serial_ports():
         return {"ports": service.list_serial_ports()}
 
+    @app.get("/api/hid-devices")
+    def hid_devices():
+        return {"devices": service.scan_hid_devices()}
+
     @app.get("/api/status")
     def status():
         return service.get_status()

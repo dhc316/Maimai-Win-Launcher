@@ -6,7 +6,7 @@
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=flat-square&logo=windows)](https://github.com/dhc316/Maimai-Win-Launcher)
 [![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
-[![Hardware](https://img.shields.io/badge/Hardware-34区串口触屏%20%2B%208外键%20(HDX已实测)-FF5E9C?style=flat-square)](#触屏与外键操作一览)
+[![Hardware](https://img.shields.io/badge/Hardware-串口触屏%20%2B%20IO4%20%2F%20Maimoller%20%2F%20ADX%20%2F%20NPro%20HID-FF5E9C?style=flat-square)](#触屏与外键操作一览)
 [![License](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-20A88A?style=flat-square)](LICENSE)
 
 </div>
@@ -39,10 +39,12 @@
 
 ## 核心卖点与功能亮点
 
-### 1. 彻底告别键鼠：8 外键 + 34 区串口触屏全接管
-- **标准舞萌 34 区串口触控协议**：默认读取 `COM3`（9600 bps，支持面板内扫描并热切换端口），自动完成握手、5-bit 抗噪帧校验、断流重连与视觉波纹反馈。**理论上兼容大多数遵循标准串口协议的舞萌手台（目前仅在 HDX 手台完成实机测试，其他手台如遇兼容问题欢迎提 [Issue](https://github.com/dhc316/Maimai-Win-Launcher/issues) 反馈）**。
+### 1. 彻底告别键鼠：8 外键 + 34 区触屏 + 原生 USB HID（IO4 / `mmlio`）全接管
+- **标准舞萌 34 区串口触控协议**：默认读取 `COM3`（9600 bps，支持面板内扫描并热切换端口），自动完成握手、5-bit 抗噪帧校验、断流重连与视觉波纹反馈。
+- **原生 USB HID 机台协议支持（零第三方驱动依赖）**：内置纯 Win32 HID 热插拔异步读取器，支持 **SEGA IO4**（`0x0CA3:0x0021`，支持 1P/2P 切换）、**Maimoller IO V2 / `mmlio`**（`0x0E8F:0x1224`，一体化 **8 外键 + 34 区 HID 触屏**，无需串口）、**ADX / NDX HID**（`0x2E3C/0x2E4C`）与 **NPro DX HID**。
+  > 实机说明：**目前仅在 HDX 手台完成实机测试**；IO4 / Maimoller (`mmlio`) / ADX / NPro 基于公开 HID 协议实现并已通过完整模拟协议单元测试，非常欢迎持有对应硬件的玩家实机测试并通过 [Issue](https://github.com/dhc316/Maimai-Win-Launcher/issues) 反馈！
 - **8 个实体外键与内圈 `A1~A8` 触控区完全同步**：无论是拍外圈实体键，还是直接摸对应位置的内圈屏幕，都能完成导航、确认、返回、打开/关闭软件与系统菜单操作。
-- **游戏前强制安全释放串口**：无论从游戏库、主页软件还是快捷方式启动已登记游戏，都会先发送 `HALT` 并同步等待句柄彻底关闭 + USB 稳定期完成后才拉起游戏，杜绝游戏抢不到 COM 口的问题。
+- **游戏前强制安全释放串口与 HID 句柄**：无论从游戏库、主页软件还是快捷方式启动已登记游戏，都会先发送 `HALT` 并同步等待串口与全部 HID 句柄彻底关闭 + USB 稳定期完成后才拉起游戏，杜绝游戏抢不到 COM 口或 IO4 / `mmlio` 设备的问题。
 - **底层低级键盘钩子防误打字**：拦截 `q w e d c x z a` 防止在记事本/终端里误输入字母；检测到你在打字其他常规字符时自动避让 5 秒，进入游戏或打开面板时自动让出控制权。
 
 ### 2. 1:1 还原舞萌传感器排布的渐进式圆屏桌面
@@ -158,6 +160,7 @@ Maimai-Win-Launcher/
 ├── backend/
 │   ├── window_guard.py     # 核心守护：工作区锁定、窗口防遮挡、游玩模式联动、串口交接编排
 │   ├── touch_serial.py     # 标准舞萌 34 区串口触屏协议解析、抗噪与安全释放
+│   ├── hid_input.py        # 原生 Win32 USB HID 输入（SEGA IO4 / Maimoller mmlio / ADX / NPro）与安全释放
 │   ├── cabinet_keys.py     # WH_KEYBOARD_LL 低级键盘钩子吞键、防误打字避让与配对状态机
 │   ├── cabinet_io.py       # 机台摇杆 / IO 按键轮询支持
 │   ├── win32_ops.py        # Win32 窗口控制、任务栏显隐、桌面快捷方式扫描与安全启动
@@ -171,7 +174,7 @@ Maimai-Win-Launcher/
 │   ├── panel.html / .js    # 触屏/外键友好型系统菜单、软件游戏管理、外观与硬件设置面板
 │   ├── taskbar.html / .js  # 上屏 12:5 顶部任务栏
 │   └── assets/logos/       # 内置舞萌风格矢量 Logo
-├── tests/                  # 206 项隔离单元测试（API、串口协议、窗口守护、几何与配置）
+├── tests/                  # 235 项隔离单元测试（API、串口、USB HID、窗口守护、几何与配置）
 ├── docs/images/            # README 展示截图
 └── Maimai-Win-Launcher.spec # PyInstaller 单文件管理员版打包配置
 ```
@@ -190,6 +193,7 @@ Maimai-Win-Launcher/
 
 - 本项目的 **maimai DX PRiSM PLUS 动态星空/云朵/流星/彩虹背景**（`frontend/prism_bg.css` 与 `frontend/assets/maiDecorationBg/`）来自开源项目：
   **[Mari-2233/maimaiDX-Prism-Plus-Background](https://github.com/Mari-2233/maimaiDX-Prism-Plus-Background)**（MIT License，`Copyright (c) 2025 Mari2233`，原始协议文件完整保留于 [`frontend/assets/maiDecorationBg/LICENSE`](frontend/assets/maiDecorationBg/LICENSE)），感谢原作者的精彩实现与开源分享！
+- 本项目的 **SEGA IO4 / Maimoller (`mmlio`) / ADX / NPro 原生 USB HID 协议对接** 参考了 **[AdemJensen/ALLS-Bootstrapper](https://github.com/AdemJensen/ALLS-Bootstrapper)**、**segatools** 与 **Mai2-WebTest** 的公开硬件协议资料，特此致谢！
 
 ---
 
