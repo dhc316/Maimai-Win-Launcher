@@ -39,6 +39,7 @@ from backend.cabinet_keys import CabinetKeyListener, key_to_vk
 from backend.config import ConfigManager, DEFAULT_CONFIG
 from backend.geometry import Rect, fit_rect_into_zone, tile_rects_in_zone
 from backend.hid_input import CabinetHIDService, HIDDevice
+from backend.winusb_input import CabinetWinUsbService, WinUsbDevice
 from backend.window_guard import WindowGuardService
 
 
@@ -369,7 +370,8 @@ class ConfigTests(unittest.TestCase):
         self.path.write_text('{"hid_input":{"profiles":{"npro_dx":false}}}', encoding="utf8")
         cfg = self.manager.load()["hid_input"]
         self.assertEqual(cfg["player"], 1)
-        self.assertEqual(cfg["profiles"], dict(sega_io4=True, maimoller=True, adx_hid=True, npro_dx=False))
+        self.assertEqual(cfg["profiles"], dict(sega_io4=True, maimoller=True, adx_hid=True, npro_dx=False,
+                                               npro_winusb=True, pdx_touch=True, fl_touch=True))
         for player, interval, settle in ((0, 200, 0), (2, 10000, 2000)):
             cfg = self.manager.update({"hid_input": dict(player=player, hotplug_interval_ms=interval,
                                                           release_settle_ms=settle)})
@@ -567,6 +569,7 @@ def window(hwnd=101, y=550, name="editor.exe", **overrides):
 
 def fake_service(test, **kwargs):
     kwargs.setdefault("hid_service", CabinetHIDService(enumerate_devices=lambda: []))
+    kwargs.setdefault("winusb_service", CabinetWinUsbService(enumerate_devices=lambda: []))
     tmp = TemporaryDirectory()
     test.addCleanup(tmp.cleanup)
     test.manager = ConfigManager(Path(tmp.name) / "config.json")
@@ -1137,6 +1140,16 @@ class CabinetIOTests(unittest.TestCase):
 class GuardTests(unittest.TestCase):
     def test_game_handoff_drains_real_hid_worker_before_launch(self):
         device = HIDDevice("io4", 0x0CA3, 0x21, "sega_io4", 0)
+        npro = WinUsbDevice("npro", 0x2E3C, 0x5751, "npro_winusb", 1, interface=0)
+        usb_ready, usb_closed = Event(), Event()
+        usb_port = Mock(spec=["open", "read", "interrupt", "close"])
+        usb_port.open.return_value = npro
+        def usb_read(cancel):
+            usb_ready.set()
+            cancel.wait(2)
+        usb_port.read.side_effect = usb_read
+        usb_port.close.side_effect = usb_closed.set
+        usb = CabinetWinUsbService(lambda d: usb_port, lambda: [npro])
         ready, closed = Event(), Event()
         port = Mock(spec=["open", "read", "close"])
         port.open.return_value = device
@@ -1149,15 +1162,20 @@ class GuardTests(unittest.TestCase):
         port.read.side_effect = wait_for_cancel
         port.close.side_effect = closed.set
         hid = CabinetHIDService(lambda d: port, lambda: [device])
-        guard = fake_service(self, hid_service=hid, poll_interval=60, process_interval=60)
+        guard = fake_service(self, hid_service=hid, winusb_service=usb, poll_interval=60, process_interval=60)
         path = self.manager.config_path.with_name("Sinmai.exe")
         path.touch()
         guard.update_config({"sinmai": {"exe_path": str(path)}})
         guard.start()
         self.assertTrue(ready.wait(1))
+        self.assertTrue(usb_ready.wait(1))
+        self.assertCountEqual(guard.get_status()["hid_input"]["connected_devices"],
+                              [device.describe(), npro.describe()])
 
         def launch(*args):
             self.assertTrue(closed.is_set())
+            self.assertTrue(usb_closed.is_set())
+            usb_port.interrupt.assert_called_once()
             self.assertTrue(guard.get_status()["hid_input"]["released"])
             return 123
 
@@ -1166,6 +1184,9 @@ class GuardTests(unittest.TestCase):
         guard._guard_windows()
         port.open.assert_called_once()
         port.close.assert_called_once()
+        usb_port.open.assert_called_once()
+        usb_port.close.assert_called_once()
+        self.assertEqual(usb.get_status()["release_reason"], "game_launch")
         self.assertEqual(hid.get_status()["release_reason"], "game_launch")
 
     def test_hid_required_before_all_game_entry_points(self):
@@ -1177,6 +1198,8 @@ class GuardTests(unittest.TestCase):
         self.guard.update_config({"sinmai": {"exe_path": str(path)}})
         hid = self.guard.hid_service = Mock()
         serial = self.guard.touch_listener = Mock()
+        usb = self.guard.winusb_service = Mock()
+        usb.release_sync.return_value = True
         actions = (self.guard.launch_sinmai, lambda: self.guard.launch_game(game["id"]),
                    lambda: self.guard.launch_desktop_app(app["id"]),
                    lambda: self.guard.launch_shortcut(path=str(path)))
@@ -1191,16 +1214,63 @@ class GuardTests(unittest.TestCase):
         with self.assertLogs("backend.window_guard", "ERROR"), self.assertRaisesRegex(RuntimeError, "HID"):
             self.guard.launch_sinmai()
         self.assertEqual(hid.release_sync.call_count, 5)
+        self.assertEqual(usb.release_sync.call_count, 5)
+        serial.release_sync.side_effect = None
+        hid.release_sync.return_value = True
+        usb.release_sync.return_value = False
+        for action in actions:
+            with self.assertRaisesRegex(RuntimeError, "WinUSB"):
+                action()
+        self.assertFalse(self.guard.get_status()["hid_input"]["released"])
         self.ops.launch_program.assert_not_called()
         order = []
         serial.release_sync.side_effect = lambda **kw: order.append("COM") or True
         hid.release_sync.side_effect = lambda **kw: order.append("HID") or True
+        usb.release_sync.side_effect = lambda **kw: order.append("WinUSB") or True
         self.ops.launch_program.side_effect = lambda *a, **kw: order.append("launch") or 123
         for action in actions:
             action()
-        self.assertEqual(order, ["COM", "HID", "launch"] * 4)
+        self.assertEqual(order, ["COM", "HID", "WinUSB", "launch"] * 4)
         self.guard._check_processes()
         hid.resume.assert_not_called()
+        usb.resume.assert_not_called()
+
+    def test_winusb_emergency_latch_and_event_gate(self):
+        usb = create_autospec(CabinetWinUsbService, instance=True)
+        usb.release_sync.return_value = True
+        usb.get_status.return_value = dict(connected=True, connected_devices=[dict(profile="npro_winusb")])
+        guard = fake_service(self, winusb_service=usb, poll_interval=60, process_interval=60)
+        guard.start()
+        self.assertFalse(usb.start.call_args.kwargs["paused"])
+        button, touch = usb.start.call_args.args[2:]
+        self.ops.get_foreground_window_owner.return_value = dict(hwnd=10, pid=1, class_name="test")
+        self.assertFalse(guard.should_capture_cabinet_io())
+        usb.get_status.return_value["connected_devices"] = [dict(profile="fl_touch")]
+        self.assertTrue(guard.should_capture_cabinet_io())
+        events = []
+        guard.subscribe(events.append)
+        touch(["C2"], ["C2"])
+        self.assertEqual(events[-1], dict(type="touch_event", pressed=["C2"], active=["C2"]))
+        guard.set_mode("play")
+        usb.release_sync.assert_called_with(reason="play_mode")
+        guard.set_mode("debug")
+        usb.resume.assert_called_once()
+        guard.emergency_recover()
+        usb.release_sync.assert_called_with(reason="emergency_recover")
+        guard._check_processes()
+        guard._guard_windows()
+        guard.update_config({"cabinet_buttons": {"bindings": {"w": "menu"}}})
+        self.assertEqual(usb.reload.call_args.args[1]["w"], "menu")
+        usb.resume.assert_called_once()
+        events.clear()
+        touch(["A1"], ["A1"])
+        button("w", "menu")
+        self.assertEqual(events, [])
+        guard.set_mode("debug")
+        self.assertEqual(usb.resume.call_count, 2)
+        guard.stop()
+        usb.release_sync.assert_called_with(reason="stop")
+        usb.stop.assert_called_once()
 
     def test_hid_ownership_and_emergency_latch(self):
         hid = create_autospec(CabinetHIDService, instance=True)
@@ -1233,6 +1303,7 @@ class GuardTests(unittest.TestCase):
 
     def test_hid_callbacks_and_startup_yield_with_serial_disabled(self):
         hid = self.guard.hid_service = Mock()
+        hid.release_sync.return_value = True
         self.guard.update_config({"mode": "play", "touch_sensor": {"enabled": False}})
         self.guard.start()
         self.assertTrue(hid.start.call_args.kwargs["paused"])
@@ -1272,6 +1343,15 @@ class GuardTests(unittest.TestCase):
         order = []
         def release(**kw):
             order.append("release")
+            self.assertFalse(self.guard.should_emit_touch())
+            self.assertFalse(self.guard.should_capture_cabinet_keys())
+            events = []
+            self.guard.subscribe(events.append)
+            try:
+                self.guard._hid_touch(["C1"], ["C1"])
+                self.assertEqual(events, [])
+            finally:
+                self.guard.unsubscribe(events.append)
             acquired = Event()
             worker = Thread(target=lambda: (self.guard.should_emit_touch(), acquired.set()), daemon=True)
             worker.start()

@@ -82,6 +82,16 @@ class ProtocolTests(unittest.TestCase):
                     self.assertEqual(hid.decode_npro_dx(report), hid.HIDFrame(1 << i, False))
                     self.assertEqual(hid.decode_npro_dx(report[:-1] + b"\x01"), hid.HIDFrame(1 << i, True))
 
+    def test_npro_all_zones_and_trailing_padding(self):
+        for i, name in enumerate(TOUCH_ZONES):
+            raw = ((1 << i) | (0x3fff << 34)).to_bytes(6, "little") + b"\x80\x01"
+            for report in (raw, b"\0" + raw):
+                frame = hid.decode_npro_dx(report)
+                self.assertEqual(frame, hid.HIDFrame(128, True, 1 << i))
+                self.assertEqual(mask_to_zones(frame.touch), [name])
+        self.assertEqual(hid.decode_npro_dx(b"\x01" + bytes(5) + b"\x10\x00\xff"),
+                         hid.HIDFrame(16, False, 1))
+
     def test_malformed_reports_and_other_devices(self):
         self.assertIsNone(device(0x0CA3, 0x22))
         for decoder, n in ((hid.decode_sega_io4, 63), (hid.decode_maimoller, 7),
@@ -242,6 +252,18 @@ class ServiceTests(unittest.TestCase):
         port = self.ports.get(timeout=2)
         self.assertTrue(port.reading.wait(1))
         return port
+
+    def test_npro_touch_rising_edges_after_baseline(self):
+        self.devices = [device(0x2e3c, 0x5751)]
+        self.start()
+        port = self.next_port()
+        for mask in (1, 1, 1 | 1 << 33, 1 << 33, 0, 1 << 16):
+            port.reports.put(b"\0" + mask.to_bytes(6, "little") + bytes(2))
+        self.assertEqual(self.touches.get(timeout=1), (["E8"], ["A1", "E8"]))
+        self.assertEqual(self.touches.get(timeout=1), (["C1"], ["C1"]))
+        self.assertTrue(self.service.release_sync("play"))
+        self.assertTrue(self.touches.empty())
+        self.assertTrue(self.buttons.empty())
 
     def test_io4_baseline_reconnect_and_resume(self):
         self.start()

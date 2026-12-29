@@ -1,0 +1,499 @@
+"""Exclusive WinUSB cabinet input, with per-open decoders and no driver changes.
+
+Wire layouts and HID descriptor rules adapted from MuNET-OSS/AquaMai
+(NproDevice, PdxTouchDevice, FlTouchDevice, ExclusiveTouch; Apache-2.0).
+"""
+
+import ctypes as c
+import re
+import struct
+import sys
+import threading
+from dataclasses import dataclass, replace
+from functools import lru_cache
+from types import SimpleNamespace
+from uuid import UUID
+
+from . import hid_input as hid
+from .touch_mapper import ExclusiveTouchTracker, TouchUpdate
+
+
+class NProDecoder:
+    """Bulk reads do not preserve report boundaries."""
+
+    def __init__(self):
+        self.pending = bytearray()
+
+    def feed(self, data):
+        self.pending.extend(data)
+        end = len(self.pending) // 8 * 8
+        frames = [hid.decode_npro_dx(self.pending[i:i+8]) for i in range(0, end, 8)]
+        del self.pending[:end]
+        return frames
+
+
+ERASER = "Eraser"
+COMPACT = "Compact"
+
+
+def report_descriptor_length(config):
+    """Walk interface 0's HID subordinate descriptor table."""
+    pos = 0
+    interface = None
+    while pos + 2 <= len(config):
+        size, kind = config[pos:pos+2]
+        end = pos + size
+        if size < 2 or end > len(config):
+            break
+        if kind == 4 and size >= 9:
+            interface = config[pos+2]
+        elif kind == 0x21 and interface == 0 and size >= 9:
+            for sub in range(pos + 6, min(end, pos + 6 + 3 * config[pos+5]) - 2, 3):
+                if config[sub] == 0x22:
+                    return int.from_bytes(config[sub+1:sub+3], "little")
+        pos = end
+    return 0
+
+
+def parse_fl_layout(descriptor):
+    """Count report 2 input bits inside Digitizer/Finger collections."""
+    page = size = count = report_id = 0
+    stack, slots = [], []
+    usages = set()
+    low = high = None
+    depth = bits = ids = 0
+    finger = None
+    has_area = False
+
+    def contains(usage):
+        target = 0x000D0000 | usage
+        return target in usages or (low is not None and high is not None and low <= target <= high)
+
+    pos = 0
+    while pos < len(descriptor):
+        prefix = descriptor[pos]
+        pos += 1
+        if prefix == 0xFE:
+            if pos + 2 > len(descriptor):
+                return ERASER
+            pos += 2 + descriptor[pos]
+            if pos > len(descriptor):
+                return ERASER
+            continue
+        length = (0, 1, 2, 4)[prefix & 3]
+        if pos + length > len(descriptor):
+            return ERASER
+        value = int.from_bytes(descriptor[pos:pos+length], "little")
+        pos += length
+        kind, tag = (prefix >> 2) & 3, prefix >> 4
+        if kind == 1:  # global items
+            if tag == 0:
+                page = value & 0xFFFF
+            elif tag == 7:
+                size = value
+            elif tag == 8:
+                report_id = value
+            elif tag == 9:
+                count = value
+            elif tag == 10:
+                stack.append((page, size, count, report_id))
+            elif tag == 11 and stack:
+                page, size, count, report_id = stack.pop()
+        elif kind == 2:  # local items
+            usage = value if length == 4 else (page << 16) | value
+            if tag == 0:
+                usages.add(usage)
+            elif tag == 1:
+                low = usage
+            elif tag == 2:
+                high = usage
+        elif kind == 0:
+            if tag == 10:  # Collection
+                depth += 1
+                if finger is None and contains(0x22):
+                    finger, bits = depth, 0
+            elif tag == 8 and report_id == 2:  # Input
+                if finger is not None:
+                    bits += size * count
+                if contains(0x51):
+                    ids += count
+                has_area |= contains(0x48) or contains(0x49)
+            elif tag == 12:
+                if finger == depth:
+                    if bits:
+                        slots.append(bits)
+                    finger = None
+                depth = max(0, depth - 1)
+            usages.clear()
+            low = high = None
+
+    # Some firmware includes the contact count in the first Finger.
+    if len(slots) == 10 and slots[1:] == [48] * 9:
+        return COMPACT
+    if len(slots) == 6 and slots[1:] == [80] * 5:
+        return ERASER
+    return COMPACT if ids == 10 and not has_area else ERASER
+
+
+def initialize_fl_touch(control):
+    """control(type, request, value, index, length|bytes) -> bytes IN / count OUT."""
+    caps = control(0xA1, 1, 0x0303, 0, 2)
+    if len(caps) != 2 or caps[0] != 3:
+        raise OSError("FLTouch capability query failed")
+    if control(0x21, 9, 0x0304, 0, b"\x04\x02\x00") != 3:
+        raise OSError("FLTouch multiple input mode failed")
+    length = 0
+    try:
+        header = control(0x80, 6, 0x0200, 0, 9)
+        total = int.from_bytes(header[2:4], "little")
+        if len(header) >= 9 and header[1] == 2 and 9 <= total <= 4096:
+            length = report_descriptor_length(control(0x80, 6, 0x0200, 0, total))
+    except OSError:
+        pass  # The report descriptor can still be read without its exact length.
+    try:
+        data = control(0x81, 6, 0x2200, 0, length if 0 < length <= 4096 else 1024)
+        return parse_fl_layout(data)
+    except OSError:
+        return ERASER
+
+
+class TouchDecoder:
+    """PDX sends deltas on MI_01. AT32 and FL send counted, split snapshots."""
+
+    def __init__(self, profile, interface=0, layout=ERASER, *, tracker=None):
+        self.fl = profile == "fl_touch"
+        self.delta = not self.fl and interface == 1
+        self.compact = self.fl and layout == COMPACT
+        self.tracker = tracker or ExclusiveTouchTracker(timeout_ms=100 if self.fl else 20)
+        self.pending = []
+        self.remaining = 0
+        self.committed = False
+
+    def _frame(self):
+        return hid.HIDFrame(0, False, self.tracker.mask)
+
+    def feed(self, data):
+        frames = []
+        before = self.tracker.mask
+        self.tracker.expire()
+        if before != self.tracker.mask:
+            frames.append(self._frame())
+        if not data or data[0] != 2:
+            return frames
+        if len(data) < (61 if self.delta else 62):
+            self.pending.clear()
+            self.remaining = 0
+            return frames
+
+        if self.delta:
+            for pos in range(1, 61, 6):
+                status, finger, x, y = struct.unpack_from("<BBHH", data, pos)
+                if status:
+                    self.tracker.handle_finger(x, y, finger, bool(status & 1))
+            frames.append(self._frame())
+            return frames
+
+        count = data[1 if self.fl else 61]
+        if count:
+            self.pending.clear()  # new header supersedes any incomplete snapshot
+            self.remaining = count
+        if not self.remaining:
+            return frames
+        take = min(self.remaining, 10 if self.compact else 6)
+        start = 2 if self.fl else 1
+        batch = []
+        for slot in range(take):
+            pos = start + slot * (6 if self.compact else 10)
+            status, finger, x, y = struct.unpack_from("<BBHH", data, pos)
+            if self.compact:
+                pressed = status != 0
+            else:
+                width, height = struct.unpack_from("<HH", data, pos + 6)
+                pressed = width > 0 or height > 0
+            batch.append(TouchUpdate(x, y, finger, pressed))
+        self.pending.extend(batch)
+        self.remaining -= take
+        # An early lift is observable immediately, but must never consume the
+        # first-frame baseline before a complete snapshot has arrived.
+        if self.committed and any(not u.is_pressed for u in batch):
+            self.tracker.handle_releases(batch)
+            frames.append(self._frame())
+        if not self.remaining:
+            self.tracker.handle_frame(self.pending)
+            self.pending.clear()
+            self.committed = True
+            frames.append(self._frame())
+        return frames
+
+
+NPRO_GUID = UUID("7F2A9C41-5E3B-4D8A-9F16-3C7E5B2D9A48")
+_DEVICES = {
+    (0x2E3C, 0x5751): ("npro_winusb", 1, (0,)),
+    (0x2E3C, 0x5752): ("npro_winusb", 2, (0,)),
+    (0x3356, 0x3003): ("pdx_touch", 0, (0, 1)),
+    (0x227D, 0x0103): ("fl_touch", 0, (0,)),
+}
+_TOUCH_PIPES = {("pdx_touch", 0): 0x81, ("pdx_touch", 1): 0x82, ("fl_touch", 0): 0x81}
+
+
+@dataclass(frozen=True)
+class WinUsbDevice(hid.HIDDevice):
+    interface: int | None = None  # no MI suffix: verify bInterfaceNumber on open
+
+
+def identify_device(path):
+    match = re.search(r"vid_([0-9a-f]{4})&pid_([0-9a-f]{4})(?![0-9a-f])", path, re.I)
+    if not match:
+        return None
+    vid, pid = (int(field, 16) for field in match.groups())
+    spec = _DEVICES.get((vid, pid))
+    if not spec:
+        return None
+    profile, player, valid = spec
+    mi = re.search(r"&mi_([0-9a-f]{2})(?![0-9a-f])", path, re.I)
+    interface = int(mi[1], 16) if mi else None
+    if interface is not None and interface not in valid:
+        return None
+    return WinUsbDevice(path, vid, pid, profile, player, interface=interface)
+
+
+_U8, _U16, _U32, _PTR = c.c_ubyte, c.c_uint16, c.c_uint32, c.c_void_p
+
+
+class _SetupPacket(c.Structure):
+    _fields_ = [("type", _U8), ("request", _U8), ("value", _U16), ("index", _U16), ("length", _U16)]
+
+
+class _InterfaceDescriptor(c.Structure):
+    _fields_ = [(name, _U8) for name in
+                ("length", "type", "number", "alternate", "endpoints", "cls", "sub", "protocol", "string")]
+
+
+class _Pipe(c.Structure):
+    _fields_ = [("type", c.c_int32), ("id", _U8), ("packet_size", _U16), ("interval", _U8)]
+
+
+@lru_cache(maxsize=1)
+def _api():
+    # Reuse the pointer-width-safe kernel32 and SetupAPI declarations.
+    api = SimpleNamespace(**vars(hid._api()))
+    usb = c.WinDLL("winusb.dll", use_last_error=True)
+    setup = c.WinDLL("setupapi.dll", use_last_error=True)
+    registry = c.WinDLL("advapi32.dll", use_last_error=True)
+    p, d, b, w = _PTR, _U32, _U8, c.c_wchar_p
+    for dll, name, args in (
+        (setup, "SetupDiEnumDeviceInfo", [p, d, p]),
+        (setup, "SetupDiGetDeviceInstanceIdW", [p, p, p, d, p]),
+        (registry, "RegGetValueW", [p, w, w, d, p, p, p]),
+        (usb, "WinUsb_Initialize", [p, p]),
+        (usb, "WinUsb_QueryInterfaceSettings", [p, b, p]),
+        (usb, "WinUsb_QueryPipe", [p, b, b, p]),
+        (usb, "WinUsb_SetPipePolicy", [p, b, d, d, p]),
+        (usb, "WinUsb_ControlTransfer", [p, _SetupPacket, p, d, p, p]),
+        (usb, "WinUsb_ReadPipe", [p, b, p, d, p, p]),
+        (usb, "WinUsb_AbortPipe", [p, b]),
+        (usb, "WinUsb_Free", [p]),
+    ):
+        fn = getattr(dll, name)
+        fn.restype, fn.argtypes = c.c_int32, args
+        setattr(api, name, fn)
+    return api
+
+
+def _touch_guids(api):
+    # Touch interfaces have driver-assigned GUIDs, not a universal WinUSB GUID.
+    # Read only present, matching USB devnodes; RegGetValue opens no owned key.
+    devices = api.SetupDiGetClassDevsW(None, "USB", None, 0x06)  # PRESENT | ALLCLASSES
+    hid._check(devices != hid._INVALID)
+    guids = set()
+    try:
+        index = 0
+        while True:
+            info = hid._Interface(size=c.sizeof(hid._Interface))
+            if not api.SetupDiEnumDeviceInfo(devices, index, c.byref(info)):
+                if c.get_last_error() == 259:
+                    break
+                hid._check(False)
+            index += 1
+            instance = c.create_unicode_buffer(256)
+            if not api.SetupDiGetDeviceInstanceIdW(devices, c.byref(info), instance, len(instance), None):
+                continue
+            device = identify_device(instance.value)
+            if not device or device.profile == "npro_winusb":
+                continue
+            service = c.create_unicode_buffer(64)
+            if not api.SetupDiGetDeviceRegistryPropertyW(devices, c.byref(info), 4, None, service,
+                                                       c.sizeof(service), None):
+                continue
+            if service.value.casefold() != "winusb":
+                continue
+            key = rf"SYSTEM\CurrentControlSet\Enum\{instance.value}\Device Parameters"
+            for name in ("DeviceInterfaceGUIDs", "DeviceInterfaceGUID"):
+                buf = c.create_unicode_buffer(4096)
+                length = _U32(c.sizeof(buf))
+                # HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ | RRF_RT_REG_MULTI_SZ
+                if api.RegGetValueW(_PTR(-2147483646), key, name, 0x22, None, buf, c.byref(length)):
+                    continue
+                for value in buf[:length.value // 2].split("\0"):
+                    if value:
+                        try:
+                            guids.add(UUID(value))
+                        except ValueError:
+                            continue
+    finally:
+        if not api.SetupDiDestroyDeviceInfoList(devices):
+            raise hid._CleanupError("SetupDiDestroyDeviceInfoList failed")
+    return guids
+
+
+def _enumerate():
+    if sys.platform != "win32":
+        return []
+    api = _api()
+    found = {}
+    for guid in {NPRO_GUID} | _touch_guids(api):
+        raw = (_U32 * 4).from_buffer_copy(guid.bytes_le)
+        for device in hid.enumerate_interfaces(api, raw, identify_device):
+            if (device.profile == "npro_winusb") != (guid == NPRO_GUID):
+                continue
+            # A driver can publish multiple GUIDs for the same interface.
+            key = device.path.casefold().rsplit("#{", 1)[0]
+            found.setdefault(key, device)
+    return sorted(found.values(), key=lambda d: d.path.casefold())
+
+
+def scan_supported_devices():
+    return [d.describe() for d in _enumerate()]
+
+
+class WinUsbTransport:
+    """The reader owns open/read/close. Only interrupt may run concurrently."""
+
+    def __init__(self, device):
+        self.device = device
+        self.api = _api()
+        self._file = self._usb = self._pipe = None
+        self._lock = threading.Lock()
+
+    def open(self):
+        api = self.api
+        handle = api.CreateFileW(self.device.path, 0xC0000000, 0, None, 3, 0x40000000, None)
+        hid._check(handle != hid._INVALID)
+        self._file = handle
+        usb = _PTR()
+        hid._check(api.WinUsb_Initialize(handle, c.byref(usb)))
+        self._usb = usb.value
+        desc = _InterfaceDescriptor()
+        hid._check(api.WinUsb_QueryInterfaceSettings(self._usb, 0, c.byref(desc)))
+        d = self.device
+        if (d.interface not in (None, desc.number)
+                or desc.number not in _DEVICES[d.vid, d.pid][2]):
+            raise OSError("Unexpected WinUSB interface")
+        self.device = replace(d, interface=desc.number)
+        bulk = d.profile == "npro_winusb"
+        for i in range(desc.endpoints):
+            pipe = _Pipe()
+            hid._check(api.WinUsb_QueryPipe(self._usb, 0, i, c.byref(pipe)))
+            if bulk:
+                if pipe.type != 2 or not pipe.id & 0x80:
+                    continue
+            elif pipe.id != _TOUCH_PIPES[d.profile, desc.number]:
+                continue
+            timeout = _U32(100)
+            hid._check(api.WinUsb_SetPipePolicy(self._usb, pipe.id, 3, c.sizeof(timeout), c.byref(timeout)))
+            self._buf = c.create_string_buffer(256 if bulk else 64)
+            with self._lock:
+                self._pipe = pipe.id
+            return self.device
+        raise OSError("Expected WinUSB IN pipe not found")
+
+    def control(self, request_type, request, value, index, payload):
+        incoming = bool(request_type & 0x80)
+        size = payload if incoming else len(payload)
+        packet = _SetupPacket(request_type, request, value, index, size)
+        buf = c.create_string_buffer(size) if incoming else c.create_string_buffer(payload, size)
+        transferred = _U32()
+        hid._check(self.api.WinUsb_ControlTransfer(self._usb, packet, buf, size, c.byref(transferred), None))
+        return buf.raw[:transferred.value] if incoming else transferred.value
+
+    def read(self, cancel):
+        transferred = _U32()
+        if not self.api.WinUsb_ReadPipe(self._usb, self._pipe, self._buf, len(self._buf),
+                                       c.byref(transferred), None):
+            error = c.get_last_error()
+            if cancel.is_set():
+                return None
+            if error == 121:  # ERROR_SEM_TIMEOUT: no report, not a disconnect
+                return b""
+            raise c.WinError(error)
+        return self._buf.raw[:transferred.value]
+
+    def interrupt(self):
+        with self._lock:
+            if self._pipe is not None:
+                hid._check(self.api.WinUsb_AbortPipe(self._usb, self._pipe))
+
+    def close(self):
+        # Called in the reader's finally after the last synchronous I/O has
+        # returned, including failed initialization. Never free under a read.
+        with self._lock:
+            usb, handle = self._usb, self._file
+            self._pipe = self._usb = self._file = None
+        failed = []
+        for value, fn in ((usb, self.api.WinUsb_Free), (handle, self.api.CloseHandle)):
+            if value is not None:
+                try:
+                    hid._check(fn(value))
+                except Exception as exc:
+                    failed.append(str(exc))
+        if failed:
+            raise hid._CleanupError("WinUSB close failed: " + "; ".join(failed))
+
+
+class _WinUsbReader(hid._Reader):
+    """Keep synchronous AbortPipe off the deadline-bound handoff thread."""
+
+    def interrupt(self):
+        self.cancel.set()
+
+    def listen(self, decode, transport):
+        def read_loop():
+            try:
+                super(_WinUsbReader, self).listen(decode, transport)
+            except Exception as exc:
+                self.service._error(exc, fatal=isinstance(exc, hid._CleanupError))
+            finally:
+                self.cancel.set()
+
+        reader = threading.Thread(target=read_loop, name="WinUSBPipe", daemon=True)
+        reader.start()
+        try:
+            self.cancel.wait()
+            abort = getattr(transport, "interrupt", None)
+            if abort:
+                abort()
+        finally:
+            # The owner closes both handles only after all native I/O has
+            # returned. A stalled abort/read keeps release_sync unconfirmed.
+            reader.join()
+
+
+class CabinetWinUsbService(hid.CabinetHIDService):
+    """Use the HID supervisor's cancellation, join, settle and fatal-close latch."""
+
+    kind = "WinUSB"
+    reader_type = _WinUsbReader
+
+    def __init__(self, transport_factory=None, enumerate_devices=None):
+        super().__init__(transport_factory or WinUsbTransport, enumerate_devices or _enumerate)
+
+    def _decoder(self, device, transport):
+        if device.profile == "npro_winusb":
+            decoder = NProDecoder()
+        elif device.profile == "fl_touch":
+            decoder = TouchDecoder("fl_touch", layout=initialize_fl_touch(transport.control))
+        elif device.profile == "pdx_touch" and device.interface in (0, 1):
+            decoder = TouchDecoder("pdx_touch", device.interface)
+        else:
+            raise OSError("Unsupported WinUSB interface")
+        return lambda data: ((0, frame) for frame in decoder.feed(data))

@@ -66,10 +66,11 @@ def decode_adx_hid(report: bytes, *, has_report_id: bool | None = None) -> HIDFr
 
 
 def decode_npro_dx(report: bytes) -> HIDFrame | None:
-    offset = int(len(report) >= 9)
+    offset = int(len(report) >= 9 and report[0] == 0)
     if len(report) < offset + 8:
         return None
-    return HIDFrame(report[offset + 6], bool(report[offset + 7] & 1))
+    touch = int.from_bytes(report[offset:offset + 6], "little") & ((1 << 34) - 1)
+    return HIDFrame(report[offset + 6], bool(report[offset + 7] & 1), touch)
 
 
 _DECODERS = {"maimoller": decode_maimoller, "adx_hid": decode_adx_hid, "npro_dx": decode_npro_dx}
@@ -177,6 +178,11 @@ def _enumerate() -> list[HIDDevice]:
     api = _api()
     guid = (_DWORD * 4)()
     api.HidD_GetHidGuid(guid)
+    return enumerate_interfaces(api, guid, identify_device)
+
+
+def enumerate_interfaces(api, guid, identify):
+    """Shared SetupAPI walk. Never retain a device list across a scan."""
     devices = api.SetupDiGetClassDevsW(guid, None, None, 0x12)  # PRESENT | DEVICEINTERFACE
     _check(devices != _INVALID)
     found = []
@@ -199,7 +205,7 @@ def _enumerate() -> list[HIDDevice]:
             info = _Interface(size=c.sizeof(_Interface))
             if not detail(devices, c.byref(iface), buf, len(buf), None, c.byref(info)):
                 continue
-            device = identify_device(c.wstring_at(c.addressof(buf) + 4))
+            device = identify(c.wstring_at(c.addressof(buf) + 4))
             if device is None:
                 continue
             if device.profile == "maimoller":
@@ -331,7 +337,7 @@ class _Reader:
         self.cancel = threading.Event()
         self.filtered = False
         self.transport = None
-        self.thread = threading.Thread(target=self.run, name="CabinetHIDReader", daemon=True)
+        self.thread = threading.Thread(target=self.run, name=f"Cabinet{service.kind}Reader", daemon=True)
 
     def interrupt(self):
         with self.service._state:
@@ -365,12 +371,15 @@ class _Reader:
                     # failure. Don't keep probing it every hotplug interval.
                     self.filtered = True
                     return
+                decode = s._decoder(device, transport)
+                if self.cancel.is_set() or s._cancel.is_set():
+                    return
                 with s._state:
                     s._connected[device.path] = device
                     connected = True
                     if not s._failed:
                         s._last_error = ""
-                self.listen(device, transport)
+                self.listen(decode, transport)
                 return
             except Exception as exc:
                 s._error(exc, fatal=isinstance(exc, _CleanupError))
@@ -381,7 +390,7 @@ class _Reader:
                     try:
                         if (transport.close() is False or getattr(transport, "is_open", False)
                                 or getattr(transport, "close_confirmed", None) is False):
-                            raise _CleanupError("HID closure not confirmed")
+                            raise _CleanupError(f"{s.kind} closure not confirmed")
                     except Exception as exc:
                         s._error(exc, fatal=True)
                     finally:
@@ -392,23 +401,17 @@ class _Reader:
                             deadline = perf_counter() + settle
                             s._settle_until = max(s._settle_until, deadline)
 
-    def listen(self, device, transport):
+    def listen(self, decode, transport):
         s = self.service
-        player = s._config["player"]
-        if device.profile == "sega_io4":
-            banks = (0, 1) if not player else (player - 1,)
-        else:
-            banks = (0,)
+        # Every connection starts with a fresh decoder and edge baseline.
         previous = {}
         while not self.cancel.is_set() and not s._cancel.is_set():
             report = transport.read(self.cancel)
             if report is None:
                 return
-            for bank in banks:
+            for bank, frame in decode(report):
                 if self.cancel.is_set() or s._cancel.is_set():
                     return
-                frame = (decode_sega_io4(report, bank) if device.profile == "sega_io4"
-                         else _DECODERS[device.profile](report))
                 if frame is None:
                     continue
                 old = previous.get(bank)
@@ -420,13 +423,17 @@ class _Reader:
                     edges = frame.buttons & ~old.buttons
                     for bit, key in enumerate(RING_KEYS):
                         if edges & (1 << bit) and key in bindings:
+                            if self.cancel.is_set() or s._cancel.is_set():
+                                return
                             s._on_button(key, bindings[key])
+                    if self.cancel.is_set() or s._cancel.is_set():
+                        return
                     if frame.select and not old.select:
                         s._on_button("select", "back")
-                    if frame.touch & ~old.touch:
+                    if frame.touch & ~old.touch and not (self.cancel.is_set() or s._cancel.is_set()):
                         s._on_touch(mask_to_zones(frame.touch & ~old.touch), mask_to_zones(frame.touch))
                 except Exception:
-                    log.exception("HID callback failed")
+                    log.exception("%s callback failed", s.kind)
 
 
 class CabinetHIDService:
@@ -436,6 +443,17 @@ class CabinetHIDService:
     an unopened transport: open() -> resolved HIDDevice, read(cancel) -> bytes
     or None, optional thread-safe interrupt(), close() even after failed open.
     """
+
+    kind = "HID"
+    reader_type = _Reader
+
+    def _decoder(self, device, transport):
+        if device.profile == "sega_io4":
+            player = self._config["player"]
+            banks = (0, 1) if not player else (player - 1,)
+            return lambda report: ((bank, decode_sega_io4(report, bank)) for bank in banks)
+        decode = _DECODERS[device.profile]
+        return lambda report: ((0, decode(report)),)
 
     def __init__(self, transport_factory=None, enumerate_devices=None):
         self._factory = transport_factory or Win32HIDTransport
@@ -456,7 +474,11 @@ class CabinetHIDService:
 
     def scan_supported_devices(self) -> list[dict]:
         # Do not probe with CreateFileW during a launch or a play session.
-        devices = sorted(self._enumerate(), key=_priority)
+        try:
+            devices = sorted(self._enumerate(), key=_priority)
+        except _CleanupError as exc:
+            self._error(exc, fatal=True)
+            raise
         with self._state:
             return [self._connected.get(d.path, d).describe() for d in devices]
 
@@ -478,7 +500,7 @@ class CabinetHIDService:
     def start(self, config, bindings, on_button, on_touch, *, paused=False):
         with self._control:
             if self._thread and not self._drain("restart"):
-                raise RuntimeError("HID worker still active")
+                raise RuntimeError(f"{self.kind} worker still active")
             self._started = True
             self._on_button, self._on_touch = on_button, on_touch
             self.reload(config, bindings)
@@ -516,6 +538,7 @@ class CabinetHIDService:
         try:
             with self._state:
                 self._reason = reason
+                self._released = False
                 self._cancel.set()
                 readers = list(self._readers.values())
             # A slow SetupAPI scan must not postpone cancellation of readers
@@ -526,7 +549,7 @@ class CabinetHIDService:
             if thread is not None:
                 thread.join(max(0, deadline - perf_counter()))
                 if thread.is_alive():
-                    self._error(TimeoutError("HID shutdown timed out"))
+                    self._error(TimeoutError(f"{self.kind} shutdown timed out"))
                     return False
                 self._thread = None
             if self._failed:
@@ -537,9 +560,11 @@ class CabinetHIDService:
             while (remaining := until - perf_counter()) > 0:
                 time.sleep(remaining)
             if self._settle_until > deadline or (timeout > 0 and perf_counter() > deadline):
-                self._error(TimeoutError("HID settle timed out"))
+                self._error(TimeoutError(f"{self.kind} settle timed out"))
                 return False
             with self._state:
+                if self._failed:
+                    return False
                 self._released = True
                 return True
         finally:
@@ -560,7 +585,7 @@ class CabinetHIDService:
                 self._cancel.clear()
                 self._released = False
                 self._reason = self._last_error = ""
-            thread = threading.Thread(target=self._watch, name="CabinetHID", daemon=True)
+            thread = threading.Thread(target=self._watch, name=f"Cabinet{self.kind}", daemon=True)
             thread.start()
             self._thread = thread
             return True
@@ -605,7 +630,7 @@ class CabinetHIDService:
                         reader.interrupt()
                 for key, choices in groups.items():
                     if key not in readers:
-                        reader = _Reader(self, choices)
+                        reader = self.reader_type(self, choices)
                         with self._state:
                             if self._cancel.is_set():
                                 break

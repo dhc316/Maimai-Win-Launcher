@@ -17,6 +17,7 @@ from . import autostart as startup_ops, geometry, icon_extract, touch_serial, wi
 from .config import ConfigManager, executable_name
 from .geometry import Rect
 from .hid_input import CabinetHIDService
+from .winusb_input import CabinetWinUsbService
 
 log = logging.getLogger(__name__)
 DEFAULT_CIRCLE = "circle_4_3"
@@ -64,6 +65,7 @@ class WindowGuardService:
     def __init__(self, config_manager: ConfigManager, win32_ops=native,
                  autostart=startup_ops, hotkey_manager=None, *,
                  cabinet_key_listener=None, cabinet_io_listener=None, touch_listener=None, hid_service=None,
+                 winusb_service=None,
                  on_hud_expand=None, on_hud_visibility=None, on_hud_geometry_change=None,
                  on_desktop_visibility=None, on_panel_open=None, on_panel_close=None,
                  on_keep_desktop_bottom=None,
@@ -90,6 +92,7 @@ class WindowGuardService:
         # Present while yielded; None means release still needs confirmation.
         self._input_releases = {}
         self._emergency_yield = False
+        self._handing_off = False
         self.on_hud_expand = on_hud_expand
         self.on_hud_visibility = on_hud_visibility
         self.on_hud_geometry_change = on_hud_geometry_change
@@ -115,6 +118,9 @@ class WindowGuardService:
         self.hid_service = hid_service if hid_service is not None else CabinetHIDService()
         if hid_service is None:
             self.hid_service.reload(self.config["hid_input"])
+        self.winusb_service = winusb_service if winusb_service is not None else CabinetWinUsbService()
+        if winusb_service is None:
+            self.winusb_service.reload(self.config["hid_input"])
         self.mode = self.config["mode"]
         self._previous_mode = None
         self.sinmai_running = False
@@ -157,14 +163,33 @@ class WindowGuardService:
         return touch_serial.list_serial_ports()
 
     def scan_hid_devices(self) -> list[dict]:
-        return self.hid_service.scan_supported_devices()
+        return self.hid_service.scan_supported_devices() + self.winusb_service.scan_supported_devices()
+
+    def _usb_services(self):
+        return (("hid", self.hid_service), ("winusb", self.winusb_service))
+
+    def _input_status(self, touch):
+        snapshots = [service.get_status() for _, service in self._usb_services()]
+        # An absent or incomplete status must never confirm a handoff.
+        usb = [status if isinstance(status, dict) else {} for status in snapshots]
+        released = (all(isinstance(s, dict) and s.get("released") is True and not s.get("connected")
+                        for s in [touch, *usb])
+                    and all(self._input_releases.get(k, "") is not None for k in ("serial", "hid", "winusb")))
+
+        def merged(key):
+            return "; ".join(dict.fromkeys(s[key] for s in usb if s.get(key)))
+
+        return dict(enabled=self.config["hid_input"]["enabled"],
+                    connected=any(s.get("connected") for s in usb),
+                    connected_devices=[d for s in usb for d in s.get("connected_devices", [])],
+                    released=released, release_reason=merged("release_reason"), last_error=merged("last_error"))
 
     def _launch_pending(self) -> bool:
         # Only a process scan can safely end the handoff.
         return self._launch_deadline is not None
 
     def _can_hold_inputs(self) -> bool:
-        return (not self._stop.is_set() and not self._emergency_yield
+        return (not self._stop.is_set() and not self._emergency_yield and not self._handing_off
                 and self.mode == "debug" and not self.game_running and not self.sinmai_running
                 and not self.fullscreen_yielding and not self._launch_pending())
 
@@ -207,7 +232,7 @@ class WindowGuardService:
     @contextmanager
     def _touch_transition(self, reason=""):
         # Serialize ownership decisions with launch, but leave _lock available
-        # to both input workers while waiting for their handles to close.
+        # to input workers while waiting for their handles to close.
         with self._touch_lock:
             try:
                 with self._lock:
@@ -234,15 +259,16 @@ class WindowGuardService:
                     self._release_touch(reason or "inactive", serial=not hold, hid=not hold_hid)
                     if self.touch_listener and sensor != old["touch_sensor"]:
                         self.touch_listener.reload(sensor)
-                    if hid != old["hid_input"] or bindings != old["cabinet_buttons"]["bindings"]:
-                        if self.hid_service.reload(hid, bindings) is False:
-                            self._input_releases["hid"] = None
+                    for name, service in self._usb_services():
+                        if hid != old["hid_input"] or bindings != old["cabinet_buttons"]["bindings"]:
+                            if service.reload(hid, bindings) is False:
+                                self._input_releases[name] = None
+                        if hold_hid and name in self._input_releases:
+                            if service.resume() is not False:
+                                del self._input_releases[name]
                     if hold and "serial" in self._input_releases:
                         self.touch_listener.resume()
                         del self._input_releases["serial"]
-                    if hold_hid and "hid" in self._input_releases:
-                        if self.hid_service.resume() is not False:
-                            del self._input_releases["hid"]
 
     def _release_touch(self, reason, *, required=False, serial=True, hid=True):
         # Never short-circuit the other device's cleanup, even on an exception.
@@ -250,6 +276,7 @@ class WindowGuardService:
         for name, listener, label in (
             ("serial", self.touch_listener if serial else None, "触摸串口"),
             ("hid", self.hid_service if hid else None, "HID"),
+            ("winusb", self.winusb_service if hid else None, "WinUSB"),
         ):
             if listener is None or (not required and self._input_releases.get(name) == reason):
                 continue
@@ -258,9 +285,9 @@ class WindowGuardService:
                 options = {}
                 # Leave at least 300 ms for cancellation even at the top of
                 # the configurable 0..2000 ms USB settle range.
-                if name == "hid" and self.config["hid_input"]["release_settle_ms"] > 1200:
+                if name != "serial" and self.config["hid_input"]["release_settle_ms"] > 1200:
                     options["timeout"] = 1.5 + self.config["hid_input"]["release_settle_ms"] / 1000
-                if listener.release_sync(reason=reason, **options):
+                if listener.release_sync(reason=reason, **options) is True:
                     self._input_releases[name] = reason
                     continue
             except Exception:
@@ -291,7 +318,7 @@ class WindowGuardService:
         with self._lock:
             if (self._stop.is_set() or not self.config["cabinet_buttons"]["enabled"]
                     or self.mode != "debug" or self.fullscreen_yielding or self.game_running
-                    or self._launch_deadline is not None
+                    or self._launch_deadline is not None or self._handing_off
                     or self.calibration_open):
                 return False
             owner = self.ops.get_foreground_window_owner()
@@ -304,6 +331,8 @@ class WindowGuardService:
         with self._lock:
             # WinMM may expose the same physical buttons as a joystick.
             return (not self._emergency_yield and not self.hid_service.get_status()["connected"]
+                    and not any(d.get("profile") == "npro_winusb" for d in
+                                self.winusb_service.get_status().get("connected_devices", []))
                     and bool(self.config["cabinet_buttons"].get("io_hid_enabled", True))
                     and self.should_capture_cabinet_keys())
 
@@ -375,8 +404,9 @@ class WindowGuardService:
                 hold = self._should_hold_touch_port()
                 hold_hid = self._should_hold_hid()
             self._input_releases.clear()
-            self.hid_service.start(self.config["hid_input"], buttons["bindings"],
-                                   self._hid_button, self._hid_touch, paused=not hold_hid)
+            for _, service in self._usb_services():
+                service.start(self.config["hid_input"], buttons["bindings"],
+                              self._hid_button, self._hid_touch, paused=not hold_hid)
             if not hold_hid:
                 self._release_touch("startup_yield", serial=False)
             if self.touch_listener:
@@ -401,7 +431,8 @@ class WindowGuardService:
                 cleanup.enter_context(self._touch_lock)
                 if self.touch_listener:
                     cleanup.callback(self.touch_listener.stop)
-                cleanup.callback(self.hid_service.stop)
+                for _, service in self._usb_services():
+                    cleanup.callback(service.stop)
                 cleanup.callback(self._release_touch, "stop")
                 if self.cabinet_key_listener:
                     cleanup.callback(self.cabinet_key_listener.stop)
@@ -886,7 +917,7 @@ class WindowGuardService:
             enabled=sensor["enabled"], port=sensor["port"], baudrate=sensor["baudrate"],
             connected=False, released=True, release_reason="", last_error="", active_zones=[])
         return dict(mode=self.mode, sinmai_running=self.sinmai_running,
-                    touch_sensor=touch, hid_input=self.hid_service.get_status(),
+                    touch_sensor=touch, hid_input=self._input_status(touch),
                     game_running=self.game_running, active_game_names=self.active_game_names.copy(),
                     sinmai_pids=self.sinmai_pids.copy(),
                     auto_guard_enabled=self.config["auto_guard_enabled"],
@@ -1127,6 +1158,22 @@ class WindowGuardService:
         raise KeyError(game_id)
 
     @contextmanager
+    def _game_handoff(self, game=True):
+        if not game:
+            yield
+            return
+        # Suppress input from all devices before draining the first one.
+        # The caller holds _touch_lock until launch has been registered.
+        with self._lock:
+            self._handing_off = True
+        try:
+            self._release_touch("game_launch", required=True)
+            yield
+        finally:
+            with self._lock:
+                self._handing_off = False
+
+    @contextmanager
     def _launch_ready(self, game_id=None):
         # Keep poll/config/resume excluded from validation through _begin_launch.
         with self._touch_lock:
@@ -1142,8 +1189,7 @@ class WindowGuardService:
                 if not path or not Path(path).expanduser().is_file():
                     raise ValueError("Sinmai.exe 路径为空或不存在" if sinmai
                                      else "游戏启动路径为空或文件不存在")
-            self._release_touch("game_launch", required=True)
-            with self._lock:
+            with self._game_handoff(), self._lock:
                 if self._stop.is_set():
                     raise RuntimeError("Guard is stopping")
                 yield game, path
@@ -1201,19 +1247,18 @@ class WindowGuardService:
                 game = match is not None or (legacy and identity(legacy) == target) or watched
                 if close_panel and self.panel_open:
                     self.close_panel()
-            if game:
-                self._release_touch("game_launch", required=True)
-            if self._stop.is_set():
-                raise RuntimeError("Guard is stopping")
-            pid = self.ops.launch_program(path, args, cwd, **options)
-            if game:
-                with self._lock:
-                    watch = match.get("watch_process", "") if match else (exe if watched else "Sinmai.exe")
-                    self._begin_launch(pid, path, watch)
-                    if self.config["auto_play_mode_on_sinmai"]:
-                        self._enter_auto_play_locked()
-                    self._notify()
-            return pid
+            with self._game_handoff(game):
+                if self._stop.is_set():
+                    raise RuntimeError("Guard is stopping")
+                pid = self.ops.launch_program(path, args, cwd, **options)
+                if game:
+                    with self._lock:
+                        watch = match.get("watch_process", "") if match else (exe if watched else "Sinmai.exe")
+                        self._begin_launch(pid, path, watch)
+                        if self.config["auto_play_mode_on_sinmai"]:
+                            self._enter_auto_play_locked()
+                        self._notify()
+                return pid
 
     def launch_shortcut(self, shortcut_id: str | None = None, path: str | None = None,
                         args: str = "", working_dir: str = "") -> dict:

@@ -160,7 +160,8 @@ class FakeTransport:
     def close(self):
         self.calls.append("close")
         self.is_open = False
-        self.closed_at = time.monotonic()
+        # Python 3.12 on Windows: use QPC, not coarse GetTickCount64.
+        self.closed_at = time.perf_counter()
 
 
 class ListenerTests(unittest.TestCase):
@@ -194,7 +195,7 @@ class ListenerTests(unittest.TestCase):
         self.assertEqual(port.calls, handshake)
         port.feed(packet(1))
         self.assertTrue(self.listener.release_sync(reason="game launch"))
-        returned = time.monotonic()
+        returned = time.perf_counter()
         self.assertEqual(port.calls, handshake + [b"{HALT}", "close"])
         self.assertFalse(port.is_open)
         self.assertGreaterEqual(returned - port.closed_at, 0.059)

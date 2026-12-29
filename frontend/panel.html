@@ -727,13 +727,13 @@
         <div class="card">
           <div class="card-head">
             <div>
-              <div class="card-title">原生 USB HID 输入 (IO4 / Maimoller mmlio / ADX / NPro)</div>
-              <div class="card-sub" id="hidStatusText">启动游戏前自动释放全部 HID 句柄，绝不与游戏冲突</div>
+              <div class="card-title">原生 USB HID / WinUSB 输入 (IO4 / mmlio / ADX / NPro / PDX / FLTouch)</div>
+              <div class="card-sub" id="hidStatusText">启动游戏前自动释放全部 HID 与 WinUSB 独占句柄，绝不与游戏冲突</div>
             </div>
             <button class="btn" id="btnScanHid">扫描设备</button>
           </div>
           <div class="toggle-list">
-            <label class="chk-card"><input type="checkbox" id="setHidEnabled" /><span>启用原生 USB HID 机台输入</span></label>
+            <label class="chk-card"><input type="checkbox" id="setHidEnabled" /><span>启用原生 USB HID / WinUSB 机台输入</span></label>
             <div class="field">
               <span>监听玩家位</span>
               <select id="setHidPlayer">
@@ -745,7 +745,10 @@
             <label class="chk-card"><input type="checkbox" id="setHidSegaIo4" /><span>SEGA IO4 (0CA3:0021)</span></label>
             <label class="chk-card"><input type="checkbox" id="setHidMaimoller" /><span>Maimoller / mmlio (按键+34区触屏)</span></label>
             <label class="chk-card"><input type="checkbox" id="setHidAdx" /><span>ADX / NDX HID</span></label>
-            <label class="chk-card"><input type="checkbox" id="setHidNpro" /><span>NPro DX HID</span></label>
+            <label class="chk-card"><input type="checkbox" id="setHidNpro" /><span>NPro DX HID (按键+34区触屏)</span></label>
+            <label class="chk-card"><input type="checkbox" id="setHidNproWinusb" /><span>NPro DX WinUSB (按键+34区触屏)</span></label>
+            <label class="chk-card"><input type="checkbox" id="setHidPdxTouch" /><span>PDX 独占电容内屏 (新版 / AT32)</span></label>
+            <label class="chk-card"><input type="checkbox" id="setHidFlTouch" /><span>FLTouch 独占电容内屏 (飞龙等)</span></label>
           </div>
           <div id="hidDevicesList" style="margin-top:8px;font-size:12.5px;color:var(--ink-muted);"></div>
         </div>

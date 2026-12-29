@@ -75,10 +75,12 @@ class ApiTests(unittest.TestCase):
 
     def test_hid_devices_and_status(self):
         devices = [dict(profile="maimoller", path="MI_00", player=2, vid=0x0E8F, pid=0x1224)]
-        with patch.object(self.guard.hid_service, "scan_supported_devices", return_value=devices) as scan:
+        usb = [dict(profile="pdx_touch", path="MI_01", player=0, vid=0x3356, pid=0x3003)]
+        with (patch.object(self.guard.hid_service, "scan_supported_devices", return_value=devices) as scan,
+              patch.object(self.guard.winusb_service, "scan_supported_devices", return_value=usb)):
             response = self.client.get("/api/hid-devices")
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json(), {"devices": devices})
+            self.assertEqual(response.json(), {"devices": devices + usb})
             scan.assert_called_once_with()
         self.assertEqual(self.client.get("/api/status").json()["hid_input"], dict(
             enabled=True, connected=False, connected_devices=[], released=True,
@@ -87,6 +89,31 @@ class ApiTests(unittest.TestCase):
         changed = self.client.put("/api/config", json={"hid_input": {"enabled": False}}).json()
         self.assertFalse(changed["hid_input"]["enabled"])
         self.assertEqual(changed["config"]["hid_input"]["player"], 1)
+
+    def test_combined_input_status_and_failed_winusb_handoff(self):
+        path = self.manager.config_path.with_name("Sinmai.exe")
+        path.touch()
+        self.guard.update_config({"sinmai": {"exe_path": str(path)}})
+        usb, hid = self.guard.winusb_service, self.guard.hid_service
+        self.guard.touch_listener = Mock()
+        self.guard.touch_listener.get_status.return_value = dict(released=False)
+        self.guard.touch_listener.release_sync.return_value = True
+        self.assertFalse(self.client.get("/api/status").json()["hid_input"]["released"])
+        self.guard.touch_listener.get_status.return_value = dict(released=True)
+        self.assertTrue(self.client.get("/api/status").json()["hid_input"]["released"])
+        with (patch.object(usb, "get_status", return_value=dict(connected=True, released=False,
+                           connected_devices=[{"profile": "fl_touch"}], last_error="usb", release_reason="play")),
+              patch.object(hid, "get_status", return_value=dict(connected=False, released=True,
+                           connected_devices=[], last_error="hid", release_reason="play"))):
+            self.assertEqual(self.client.get("/api/status").json()["hid_input"], dict(
+                enabled=True, connected=True, released=False, connected_devices=[{"profile": "fl_touch"}],
+                last_error="hid; usb", release_reason="play"))
+        with patch.object(usb, "release_sync", return_value=False), self.assertLogs("backend.server", "ERROR"):
+            result = self.client.post("/api/launch/sinmai")
+        self.assertEqual(result.status_code, 500)
+        self.assertIn("WinUSB", result.json()["detail"])
+        self.ops.launch_program.assert_not_called()
+        self.assertFalse(self.client.get("/api/status").json()["hid_input"]["released"])
 
     def test_serial_ports(self):
         self.service.list_serial_ports.return_value = ["COM3", "COM12"]

@@ -74,6 +74,7 @@ DEFAULT_CONFIG = {
         "release_settle_ms": 120,
         "profiles": {
             "sega_io4": True, "maimoller": True, "adx_hid": True, "npro_dx": True,
+            "npro_winusb": True, "pdx_touch": True, "fl_touch": True,
         },
     },
     "cabinet_buttons": {

@@ -311,7 +311,7 @@
         const names = devs.map((d) => `${d.name || d.profile}${d.player ? ` (${d.player}P)` : ""}`).join("、");
         hidStatusEl.textContent = `已连接：${names} · 启动游戏前自动释放`;
       } else {
-        hidStatusEl.textContent = `等待热插拔检测 IO4 / Maimoller / ADX / NPro${hi.last_error ? " · " + hi.last_error : ""}`;
+        hidStatusEl.textContent = `等待热插拔检测 IO4 / Maimoller / ADX / NPro / PDX / FLTouch${hi.last_error ? " · " + hi.last_error : ""}`;
       }
     }
 
@@ -336,6 +336,9 @@
       if ($("setHidMaimoller")) $("setHidMaimoller").checked = hip.maimoller !== false;
       if ($("setHidAdx")) $("setHidAdx").checked = hip.adx_hid !== false;
       if ($("setHidNpro")) $("setHidNpro").checked = hip.npro_dx !== false;
+      if ($("setHidNproWinusb")) $("setHidNproWinusb").checked = hip.npro_winusb !== false;
+      if ($("setHidPdxTouch")) $("setHidPdxTouch").checked = hip.pdx_touch !== false;
+      if ($("setHidFlTouch")) $("setHidFlTouch").checked = hip.fl_touch !== false;
       const hk = cfg.hotkeys || {};
       Object.keys(hk).forEach((k) => {
         const inp = $(`hk_${k}`);
@@ -877,9 +880,9 @@
         if (box) {
           box.textContent = devs.length
             ? "已检测到：" + devs.map((d) => `${d.name || d.profile} (${d.vid}:${d.pid}${d.player ? ` · ${d.player}P` : ""})`).join("  |  ")
-            : "当前未检测到已连接的 IO4 / Maimoller / ADX / NPro HID 设备";
+            : "当前未检测到已连接的 IO4 / Maimoller / ADX / NPro / PDX / FLTouch 设备";
         }
-        showToast(devs.length ? `已检测到 ${devs.length} 个 HID 机台设备` : "未检测到受支持的 HID 设备");
+        showToast(devs.length ? `已检测到 ${devs.length} 个 USB 机台设备` : "未检测到受支持的 HID / WinUSB 设备");
       } catch (e) {
         showToast(e.message || "扫描 HID 设备失败");
       }
@@ -917,6 +920,9 @@
               maimoller: $("setHidMaimoller") ? $("setHidMaimoller").checked : true,
               adx_hid: $("setHidAdx") ? $("setHidAdx").checked : true,
               npro_dx: $("setHidNpro") ? $("setHidNpro").checked : true,
+              npro_winusb: $("setHidNproWinusb") ? $("setHidNproWinusb").checked : true,
+              pdx_touch: $("setHidPdxTouch") ? $("setHidPdxTouch").checked : true,
+              fl_touch: $("setHidFlTouch") ? $("setHidFlTouch").checked : true,
             },
           },
           hotkeys: {

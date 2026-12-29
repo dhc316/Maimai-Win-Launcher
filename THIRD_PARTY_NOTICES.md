@@ -49,3 +49,21 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+---
+
+### MuNET-OSS/AquaMai (Touchscreen & Exclusive WinUSB Protocol Reference)
+
+The 34-zone capacitive polygon mapping (`backend/touch_mapper.py`) and
+WinUSB / HID protocol decoders for NPro DX, PDX Touch, and FLTouch
+(`backend/winusb_input.py`, `backend/hid_input.py`) reference and adapt the
+sensor geometry and hardware protocol specifications from:
+
+- **Project**: https://github.com/MuNET-OSS/AquaMai
+- **License**: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+
+Licensed under the Apache License, Version 2.0; you may not use the referenced
+portions except in compliance with the License. Unless required by applicable
+law or agreed to in writing, software distributed under the License is
+distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+either express or implied.
