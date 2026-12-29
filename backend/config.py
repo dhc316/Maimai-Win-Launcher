@@ -70,6 +70,8 @@ DEFAULT_CONFIG = {
     "hid_input": {
         "enabled": True,
         "player": 1,  # 0: both players
+        # PDX and FLTouch have no player bit. Optional /api/hid-devices paths.
+        "touch_paths": {"1": "", "2": ""},
         "hotplug_interval_ms": 1000,
         "release_settle_ms": 120,
         "profiles": {
@@ -169,6 +171,13 @@ def _validate(config: dict) -> None:
     hid = config["hid_input"]
     if hid["player"] not in (0, 1, 2):
         raise ValueError("Invalid hid_input.player")
+    paths = hid["touch_paths"]
+    if paths.keys() != {"1", "2"} or any("\0" in p for p in paths.values()):
+        raise ValueError("Invalid hid_input.touch_paths")
+    for key, path in paths.items():
+        paths[key] = path.strip()
+    if paths["1"] and paths["1"].casefold() == paths["2"].casefold():
+        raise ValueError("Duplicate hid_input.touch_paths")
     if not 200 <= hid["hotplug_interval_ms"] <= 10000:
         raise ValueError("Invalid hid_input.hotplug_interval_ms")
     if not 0 <= hid["release_settle_ms"] <= 2000:

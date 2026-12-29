@@ -45,8 +45,9 @@ def report_descriptor_length(config):
         end = pos + size
         if size < 2 or end > len(config):
             break
-        if kind == 4 and size >= 9:
-            interface = config[pos+2]
+        if kind == 4:
+            # Never inherit interface 0 across a malformed or alternate descriptor.
+            interface = config[pos+2] if size >= 9 and config[pos+3] == 0 else None
         elif kind == 0x21 and interface == 0 and size >= 9:
             for sub in range(pos + 6, min(end, pos + 6 + 3 * config[pos+5]) - 2, 3):
                 if config[sub] == 0x22:
@@ -97,7 +98,9 @@ def parse_fl_layout(descriptor):
                 count = value
             elif tag == 10:
                 stack.append((page, size, count, report_id))
-            elif tag == 11 and stack:
+            elif tag == 11:
+                if not stack:
+                    return ERASER
                 page, size, count, report_id = stack.pop()
         elif kind == 2:  # local items
             usage = value if length == 4 else (page << 16) | value
@@ -119,18 +122,22 @@ def parse_fl_layout(descriptor):
                     ids += count
                 has_area |= contains(0x48) or contains(0x49)
             elif tag == 12:
+                if not depth:
+                    return ERASER
                 if finger == depth:
                     if bits:
                         slots.append(bits)
                     finger = None
-                depth = max(0, depth - 1)
+                depth -= 1
             usages.clear()
             low = high = None
 
+    if depth or stack:
+        return ERASER
     # Some firmware includes the contact count in the first Finger.
-    if len(slots) == 10 and slots[1:] == [48] * 9:
+    if len(slots) == 10 and slots[0] in (48, 56) and slots[1:] == [48] * 9:
         return COMPACT
-    if len(slots) == 6 and slots[1:] == [80] * 5:
+    if slots:
         return ERASER
     return COMPACT if ids == 10 and not has_area else ERASER
 
@@ -176,9 +183,19 @@ class TouchDecoder:
         frames = []
         before = self.tracker.mask
         self.tracker.expire()
+        if self.remaining and self.tracker.expired_since(self._header_time):
+            self.pending.clear()
+            self.remaining = 0
         if before != self.tracker.mask:
             frames.append(self._frame())
-        if not data or data[0] != 2:
+        if not data:
+            # A timeout is an idle baseline for event-only panels. Otherwise
+            # the first tap after a long idle would be eaten on every open.
+            if not self.committed and not self.remaining and not self.tracker.mask:
+                frames.append(self._frame())
+                self.committed = True
+            return frames
+        if data[0] != 2:
             return frames
         if len(data) < (61 if self.delta else 62):
             self.pending.clear()
@@ -190,13 +207,15 @@ class TouchDecoder:
                 status, finger, x, y = struct.unpack_from("<BBHH", data, pos)
                 if status:
                     self.tracker.handle_finger(x, y, finger, bool(status & 1))
+            self.committed = True
             frames.append(self._frame())
             return frames
 
         count = data[1 if self.fl else 61]
         if count:
             self.pending.clear()  # new header supersedes any incomplete snapshot
-            self.remaining = count
+            self.remaining = count if count <= 40 else 0
+            self._header_time = self.tracker.timestamp()
         if not self.remaining:
             return frames
         take = min(self.remaining, 10 if self.compact else 6)
@@ -215,7 +234,7 @@ class TouchDecoder:
         self.remaining -= take
         # An early lift is observable immediately, but must never consume the
         # first-frame baseline before a complete snapshot has arrived.
-        if self.committed and any(not u.is_pressed for u in batch):
+        if self.remaining and self.committed and any(not u.is_pressed for u in batch):
             self.tracker.handle_releases(batch)
             frames.append(self._frame())
         if not self.remaining:
@@ -261,6 +280,7 @@ _U8, _U16, _U32, _PTR = c.c_ubyte, c.c_uint16, c.c_uint32, c.c_void_p
 
 
 class _SetupPacket(c.Structure):
+    _pack_ = 1
     _fields_ = [("type", _U8), ("request", _U8), ("value", _U16), ("index", _U16), ("length", _U16)]
 
 
@@ -281,16 +301,20 @@ def _api():
     setup = c.WinDLL("setupapi.dll", use_last_error=True)
     registry = c.WinDLL("advapi32.dll", use_last_error=True)
     p, d, b, w = _PTR, _U32, _U8, c.c_wchar_p
+    pd, pp, info = c.POINTER(d), c.POINTER(p), c.POINTER(hid._Interface)
+    transfer = [c.POINTER(b), d, pd, c.POINTER(hid._Overlapped)]
     for dll, name, args in (
-        (setup, "SetupDiEnumDeviceInfo", [p, d, p]),
-        (setup, "SetupDiGetDeviceInstanceIdW", [p, p, p, d, p]),
-        (registry, "RegGetValueW", [p, w, w, d, p, p, p]),
-        (usb, "WinUsb_Initialize", [p, p]),
-        (usb, "WinUsb_QueryInterfaceSettings", [p, b, p]),
-        (usb, "WinUsb_QueryPipe", [p, b, b, p]),
+        (setup, "SetupDiEnumDeviceInfo", [p, d, info]),
+        (setup, "SetupDiGetDeviceInstanceIdW", [p, info, w, d, pd]),
+        (setup, "SetupDiGetCustomDevicePropertyW", [p, info, w, d, pd, p, d, pd]),
+        (registry, "RegGetValueW", [p, w, w, d, pd, p, pd]),
+        (usb, "WinUsb_Initialize", [p, pp]),
+        (usb, "WinUsb_GetAssociatedInterface", [p, b, pp]),
+        (usb, "WinUsb_QueryInterfaceSettings", [p, b, c.POINTER(_InterfaceDescriptor)]),
+        (usb, "WinUsb_QueryPipe", [p, b, b, c.POINTER(_Pipe)]),
         (usb, "WinUsb_SetPipePolicy", [p, b, d, d, p]),
-        (usb, "WinUsb_ControlTransfer", [p, _SetupPacket, p, d, p, p]),
-        (usb, "WinUsb_ReadPipe", [p, b, p, d, p, p]),
+        (usb, "WinUsb_ControlTransfer", [p, _SetupPacket, *transfer]),
+        (usb, "WinUsb_ReadPipe", [p, b, *transfer]),
         (usb, "WinUsb_AbortPipe", [p, b]),
         (usb, "WinUsb_Free", [p]),
     ):
@@ -300,12 +324,12 @@ def _api():
     return api
 
 
-def _touch_guids(api):
+def _registered_guids(api):
     # Touch interfaces have driver-assigned GUIDs, not a universal WinUSB GUID.
     # Read only present, matching USB devnodes; RegGetValue opens no owned key.
     devices = api.SetupDiGetClassDevsW(None, "USB", None, 0x06)  # PRESENT | ALLCLASSES
     hid._check(devices != hid._INVALID)
-    guids = set()
+    guids = {}
     try:
         index = 0
         while True:
@@ -319,7 +343,7 @@ def _touch_guids(api):
             if not api.SetupDiGetDeviceInstanceIdW(devices, c.byref(info), instance, len(instance), None):
                 continue
             device = identify_device(instance.value)
-            if not device or device.profile == "npro_winusb":
+            if not device:
                 continue
             service = c.create_unicode_buffer(64)
             if not api.SetupDiGetDeviceRegistryPropertyW(devices, c.byref(info), 4, None, service,
@@ -327,17 +351,28 @@ def _touch_guids(api):
                 continue
             if service.value.casefold() != "winusb":
                 continue
+            if device.profile == "npro_winusb":
+                friendly = c.create_unicode_buffer(256)
+                if not (api.SetupDiGetDeviceRegistryPropertyW(
+                        devices, c.byref(info), 12, None, friendly, c.sizeof(friendly), None)
+                        and friendly.value.casefold().startswith("norondx game")):
+                    continue
             key = rf"SYSTEM\CurrentControlSet\Enum\{instance.value}\Device Parameters"
             for name in ("DeviceInterfaceGUIDs", "DeviceInterfaceGUID"):
                 buf = c.create_unicode_buffer(4096)
-                length = _U32(c.sizeof(buf))
-                # HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ | RRF_RT_REG_MULTI_SZ
-                if api.RegGetValueW(_PTR(-2147483646), key, name, 0x22, None, buf, c.byref(length)):
-                    continue
-                for value in buf[:length.value // 2].split("\0"):
+                length = _U32()
+                if not (api.SetupDiGetCustomDevicePropertyW(
+                        devices, c.byref(info), name, 0, None, buf, c.sizeof(buf), c.byref(length))
+                        and length.value):
+                    # HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ | RRF_RT_REG_MULTI_SZ
+                    length.value = c.sizeof(buf)
+                    if api.RegGetValueW(_PTR(-2147483646), key, name, 0x22, None, buf, c.byref(length)):
+                        continue
+                values = buf[:length.value // c.sizeof(c.c_wchar)]
+                for value in re.findall(r"\{[^{}]+\}", values) or values.split("\0"):
                     if value:
                         try:
-                            guids.add(UUID(value))
+                            guids.setdefault(UUID(value.strip()), set()).add(device.profile)
                         except ValueError:
                             continue
     finally:
@@ -351,10 +386,12 @@ def _enumerate():
         return []
     api = _api()
     found = {}
-    for guid in {NPRO_GUID} | _touch_guids(api):
+    registered = _registered_guids(api)
+    registered.setdefault(NPRO_GUID, set()).add("npro_winusb")
+    for guid in sorted(registered, key=lambda g: (g != NPRO_GUID, g)):
         raw = (_U32 * 4).from_buffer_copy(guid.bytes_le)
         for device in hid.enumerate_interfaces(api, raw, identify_device):
-            if (device.profile == "npro_winusb") != (guid == NPRO_GUID):
+            if device.profile not in registered[guid]:
                 continue
             # A driver can publish multiple GUIDs for the same interface.
             key = device.path.casefold().rsplit("#{", 1)[0]
@@ -373,6 +410,7 @@ class WinUsbTransport:
         self.device = device
         self.api = _api()
         self._file = self._usb = self._pipe = None
+        self._interfaces = []
         self._lock = threading.Lock()
 
     def open(self):
@@ -382,39 +420,81 @@ class WinUsbTransport:
         self._file = handle
         usb = _PTR()
         hid._check(api.WinUsb_Initialize(handle, c.byref(usb)))
-        self._usb = usb.value
+        if not usb.value:
+            raise OSError("WinUsb_Initialize returned a null interface")
+        self._interfaces.append(usb.value)
+        self._usb, number, pipe = self._resolve_pipe(usb.value)
+        timeout = _U32(100)
+        hid._check(api.WinUsb_SetPipePolicy(self._usb, pipe, 3, c.sizeof(timeout), c.byref(timeout)))
+        self._buf = (_U8 * (256 if self.device.profile == "npro_winusb" else 64))()
+        self.device = replace(self.device, interface=number)
+        with self._lock:
+            self._pipe = pipe
+        return self.device
+
+    def _probe(self, interface):
+        # The second argument is the alternate *setting*, not bInterfaceNumber.
         desc = _InterfaceDescriptor()
-        hid._check(api.WinUsb_QueryInterfaceSettings(self._usb, 0, c.byref(desc)))
+        hid._check(self.api.WinUsb_QueryInterfaceSettings(interface, 0, c.byref(desc)))
         d = self.device
-        if (d.interface not in (None, desc.number)
-                or desc.number not in _DEVICES[d.vid, d.pid][2]):
-            raise OSError("Unexpected WinUSB interface")
-        self.device = replace(d, interface=desc.number)
-        bulk = d.profile == "npro_winusb"
+        if desc.number not in _DEVICES[d.vid, d.pid][2]:
+            return None
         for i in range(desc.endpoints):
             pipe = _Pipe()
-            hid._check(api.WinUsb_QueryPipe(self._usb, 0, i, c.byref(pipe)))
-            if bulk:
-                if pipe.type != 2 or not pipe.id & 0x80:
+            hid._check(self.api.WinUsb_QueryPipe(interface, 0, i, c.byref(pipe)))
+            if d.profile == "npro_winusb":
+                if pipe.type != 2 or not 0x81 <= pipe.id <= 0x8F:
                     continue
-            elif pipe.id != _TOUCH_PIPES[d.profile, desc.number]:
+            elif pipe.type not in (2, 3) or pipe.id != _TOUCH_PIPES[d.profile, desc.number]:
                 continue
-            timeout = _U32(100)
-            hid._check(api.WinUsb_SetPipePolicy(self._usb, pipe.id, 3, c.sizeof(timeout), c.byref(timeout)))
-            self._buf = c.create_string_buffer(256 if bulk else 64)
-            with self._lock:
-                self._pipe = pipe.id
-            return self.device
+            return interface, desc.number, pipe.id
+        return None
+
+    def _resolve_pipe(self, primary):
+        match = self._probe(primary)
+        d = self.device
+        if match and d.interface not in (None, match[1]):
+            match = None
+        # A composite function can expose both interfaces through one path.
+        # Prefer the new PDX endpoint on unsuffixed paths; keep AT32 as fallback.
+        if match and not (d.profile == "pdx_touch" and d.interface is None and match[1] == 0):
+            return match
+        for index in range(255):
+            associated = _PTR()
+            if not self.api.WinUsb_GetAssociatedInterface(primary, index, c.byref(associated)):
+                if c.get_last_error() == 259:  # ERROR_NO_MORE_ITEMS
+                    break
+                hid._check(False)
+            if not associated.value:
+                raise OSError("WinUSB returned a null associated interface")
+            self._interfaces.append(associated.value)
+            candidate = self._probe(associated.value)
+            # MI_00 may identify a whole function (IAD), not just its
+            # first interface. If it lacks EP81, accept a verified 1/EP82.
+            if not candidate or (d.interface == 1 and candidate[1] != 1):
+                continue
+            if d.profile != "pdx_touch" or candidate[1] == 1 or d.interface == 0:
+                return candidate
+            match = candidate
+        if match:
+            return match
         raise OSError("Expected WinUSB IN pipe not found")
 
     def control(self, request_type, request, value, index, payload):
         incoming = bool(request_type & 0x80)
+        if not incoming:
+            payload = memoryview(payload).tobytes()
         size = payload if incoming else len(payload)
+        if not isinstance(size, int) or not 0 <= size <= 4096:
+            raise ValueError("Invalid WinUSB control transfer length")
         packet = _SetupPacket(request_type, request, value, index, size)
-        buf = c.create_string_buffer(size) if incoming else c.create_string_buffer(payload, size)
+        buf = (_U8 * size)() if incoming else (_U8 * size).from_buffer_copy(payload)
         transferred = _U32()
-        hid._check(self.api.WinUsb_ControlTransfer(self._usb, packet, buf, size, c.byref(transferred), None))
-        return buf.raw[:transferred.value] if incoming else transferred.value
+        interface = self._interfaces[0] if request_type & 31 == 0 else self._usb
+        hid._check(self.api.WinUsb_ControlTransfer(interface, packet, buf, size, c.byref(transferred), None))
+        if transferred.value > size:
+            raise OSError("Invalid WinUSB control transfer count")
+        return bytes(buf[:transferred.value]) if incoming else transferred.value
 
     def read(self, cancel):
         transferred = _U32()
@@ -426,7 +506,9 @@ class WinUsbTransport:
             if error == 121:  # ERROR_SEM_TIMEOUT: no report, not a disconnect
                 return b""
             raise c.WinError(error)
-        return self._buf.raw[:transferred.value]
+        if transferred.value > len(self._buf):
+            raise OSError("Invalid WinUSB read count")
+        return bytes(self._buf[:transferred.value])
 
     def interrupt(self):
         with self._lock:
@@ -437,10 +519,13 @@ class WinUsbTransport:
         # Called in the reader's finally after the last synchronous I/O has
         # returned, including failed initialization. Never free under a read.
         with self._lock:
-            usb, handle = self._usb, self._file
+            interfaces, handle = self._interfaces, self._file
+            self._interfaces = []
             self._pipe = self._usb = self._file = None
         failed = []
-        for value, fn in ((usb, self.api.WinUsb_Free), (handle, self.api.CloseHandle)):
+        cleanup = [(usb, self.api.WinUsb_Free) for usb in reversed(interfaces)]
+        cleanup.append((handle, self.api.CloseHandle))
+        for value, fn in cleanup:
             if value is not None:
                 try:
                     hid._check(fn(value))
@@ -482,10 +567,21 @@ class CabinetWinUsbService(hid.CabinetHIDService):
     """Use the HID supervisor's cancellation, join, settle and fatal-close latch."""
 
     kind = "WinUSB"
+    profiles = frozenset(spec[0] for spec in _DEVICES.values())
     reader_type = _WinUsbReader
 
     def __init__(self, transport_factory=None, enumerate_devices=None):
         super().__init__(transport_factory or WinUsbTransport, enumerate_devices or _enumerate)
+
+    def _candidates(self):
+        # Single-screen installs remain plug-and-play. With explicit bindings,
+        # never guess by enumeration order, even when one screen is unplugged.
+        paths = {path.casefold(): int(player) for player, path in self._config["touch_paths"].items() if path}
+        for d in self._enumerate():
+            if not paths or d.profile == "npro_winusb":
+                yield d
+            elif d.path.casefold() in paths:
+                yield replace(d, player=paths[d.path.casefold()])
 
     def _decoder(self, device, transport):
         if device.profile == "npro_winusb":

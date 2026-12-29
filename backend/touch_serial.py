@@ -223,6 +223,8 @@ class TouchSerialListener:
               on_touch: Callable[[dict], None]):
         if self._thread is not None:
             self.stop()
+            if self._thread is not None:
+                raise RuntimeError("Serial worker still active")
         with self._cv:
             self._config = DEFAULT_CONFIG["touch_sensor"].copy()
             self.reload(config)
@@ -246,8 +248,11 @@ class TouchSerialListener:
                 if session is not None:
                     session.set()
             self._cv.notify_all()
-            if session is not None and session.is_set() and not self._on_worker():
-                self._cv.wait_for(lambda: self._session is not session)
+            if session is not None and session.is_set() and not self._on_worker() and not self._released:
+                # The worker owns the old session until cleanup completes.
+                # Never hold the guard's handoff lock indefinitely on a driver.
+                if not self._cv.wait_for(lambda: self._session is not session, timeout=2.0):
+                    self._error = "Serial reconfiguration timed out"
 
     def _on_worker(self):
         return threading.current_thread() is self._thread
@@ -274,17 +279,22 @@ class TouchSerialListener:
             self._reason = ""
             self._cv.notify_all()
 
-    def stop(self):
-        self.release_sync()
+    def stop(self, timeout=2.0):
         with self._cv:
             self._stopping = True
             thread = self._thread
-            if self._session is not None:
-                self._session.set()
             self._cv.notify_all()
+        deadline = time.perf_counter() + timeout
+        released = self.release_sync(timeout=timeout, reason="stop")
         if thread is not None and thread is not threading.current_thread():
-            thread.join()
-            self._thread = None
+            thread.join(max(0, deadline - time.perf_counter()))
+            with self._cv:
+                if thread.is_alive():
+                    self._error = "Serial shutdown timed out"
+                    return False
+                if self._thread is thread:
+                    self._thread = None
+        return released
 
     def get_status(self) -> dict:
         with self._cv:

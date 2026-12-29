@@ -180,7 +180,7 @@ Maimai-Win-Launcher/
 │   ├── panel.html / .js    # 触屏/外键友好型系统菜单、软件游戏管理、外观与硬件设置面板
 │   ├── taskbar.html / .js  # 上屏 12:5 顶部任务栏
 │   └── assets/logos/       # 内置舞萌风格矢量 Logo
-├── tests/                  # 262 项隔离单元测试（API、串口、USB HID、WinUSB、34区映射、窗口守护）
+├── tests/                  # 285 项隔离单元测试（API、串口、USB HID、WinUSB、34区映射、窗口守护）
 ├── docs/images/            # README 展示截图
 └── Maimai-Win-Launcher.spec # PyInstaller 单文件管理员版打包配置
 ```

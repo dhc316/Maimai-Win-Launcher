@@ -268,6 +268,25 @@ class ListenerTests(unittest.TestCase):
         self.assertTrue(self.listener.release_sync())
         self.assertEqual(port.calls, ["open", b"{HALT}", "close"])
 
+    def test_stalled_shutdown_retains_worker_without_blocking_reload(self):
+        self.start()
+        port = self.next_port()
+        unblock = threading.Event()
+        self.addCleanup(unblock.set)
+        def close():
+            unblock.wait(2)
+            FakeTransport.close(port)
+        port.close = close
+        self.assertFalse(self.listener.stop(timeout=0.03))
+        self.assertTrue(self.listener._thread.is_alive())
+        self.assertFalse(self.listener.get_status()["released"])
+        self.listener.reload({"enabled": False})
+        self.assertTrue(port.is_open)
+        unblock.set()
+        self.assertTrue(self.listener.stop())
+        self.assertIsNone(self.listener._thread)
+        self.assertFalse(port.is_open)
+
     def test_timeout_while_disconnected_but_still_settling(self):
         settling, finish = threading.Event(), threading.Event()
 

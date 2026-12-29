@@ -134,26 +134,27 @@ def _api():
     hid = c.WinDLL("hid.dll", use_last_error=True)
     setup = c.WinDLL("setupapi.dll", use_last_error=True)
     P, D, B, U, W = c.c_void_p, _DWORD, c.c_int32, c.c_ubyte, c.c_wchar_p
+    pd, info, pov = c.POINTER(D), c.POINTER(_Interface), c.POINTER(_Overlapped)
     for dll, name, result, args in (
         (hid, "HidD_GetHidGuid", None, [P]),
-        (hid, "HidD_GetAttributes", U, [P, P]),
-        (hid, "HidD_GetPreparsedData", U, [P, P]),
+        (hid, "HidD_GetAttributes", U, [P, c.POINTER(_Attributes)]),
+        (hid, "HidD_GetPreparsedData", U, [P, c.POINTER(P)]),
         (hid, "HidD_FreePreparsedData", U, [P]),
-        (hid, "HidP_GetCaps", B, [P, P]),
+        (hid, "HidP_GetCaps", B, [P, c.POINTER(_Caps)]),
         (hid, "HidD_GetFeature", U, [P, P, D]),
         (setup, "SetupDiGetClassDevsW", P, [P, W, P, D]),
-        (setup, "SetupDiEnumDeviceInterfaces", B, [P, P, P, D, P]),
-        (setup, "SetupDiGetDeviceInterfaceDetailW", B, [P, P, P, D, P, P]),
-        (setup, "SetupDiGetDeviceRegistryPropertyW", B, [P, P, D, P, P, D, P]),
+        (setup, "SetupDiEnumDeviceInterfaces", B, [P, info, P, D, info]),
+        (setup, "SetupDiGetDeviceInterfaceDetailW", B, [P, info, P, D, pd, info]),
+        (setup, "SetupDiGetDeviceRegistryPropertyW", B, [P, info, D, pd, P, D, pd]),
         (setup, "SetupDiDestroyDeviceInfoList", B, [P]),
         (kernel, "CreateFileW", P, [W, D, D, P, D, D, P]),
         (kernel, "CreateEventW", P, [P, B, B, W]),
         (kernel, "SetEvent", B, [P]),
         (kernel, "ResetEvent", B, [P]),
-        (kernel, "ReadFile", B, [P, P, D, P, P]),
-        (kernel, "WaitForMultipleObjects", D, [D, P, B, D]),
-        (kernel, "CancelIoEx", B, [P, P]),
-        (kernel, "GetOverlappedResult", B, [P, P, P, B]),
+        (kernel, "ReadFile", B, [P, P, D, pd, pov]),
+        (kernel, "WaitForMultipleObjects", D, [D, c.POINTER(P), B, D]),
+        (kernel, "CancelIoEx", B, [P, pov]),
+        (kernel, "GetOverlappedResult", B, [P, pov, pd, B]),
         (kernel, "CloseHandle", B, [P]),
     ):
         fn = getattr(dll, name)
@@ -197,7 +198,10 @@ def enumerate_interfaces(api, guid, identify):
             index += 1
             size = _DWORD()
             detail = api.SetupDiGetDeviceInterfaceDetailW
-            detail(devices, c.byref(iface), None, 0, c.byref(size), None)
+            if not detail(devices, c.byref(iface), None, 0, c.byref(size), None):
+                error = c.get_last_error()
+                if error not in (122, 1167, 433):  # insufficient buffer, unplugged
+                    raise c.WinError(error)
             if size.value < 6:
                 continue  # may have been unplugged
             buf = c.create_string_buffer(size.value)
@@ -205,7 +209,9 @@ def enumerate_interfaces(api, guid, identify):
             info = _Interface(size=c.sizeof(_Interface))
             if not detail(devices, c.byref(iface), buf, len(buf), None, c.byref(info)):
                 continue
-            device = identify(c.wstring_at(c.addressof(buf) + 4))
+            # DevicePath starts at +4 even when sizeof(detail) is 8.
+            path = c.wstring_at(c.addressof(buf) + 4, (len(buf) - 4) // c.sizeof(c.c_wchar))
+            device = identify(path.partition("\0")[0])
             if device is None:
                 continue
             if device.profile == "maimoller":
@@ -260,8 +266,10 @@ class Win32HIDTransport:
         finally:
             if not api.HidD_FreePreparsedData(data):
                 raise _CleanupError("HidD_FreePreparsedData failed")
-        if not caps.input:
-            raise OSError("No HID input report")
+        # Reject unrelated top-level collections on composite HID devices.
+        minimum = {"sega_io4": 63, "maimoller": 8, "adx_hid": 14, "npro_dx": 8}
+        if caps.input < minimum[self.device.profile]:
+            raise OSError("HID input report too short for device profile")
         if self.device.profile == "maimoller":
             feature = (c.c_ubyte * max(33, caps.feature))(1)
             _check(api.HidD_GetFeature(handle, feature, len(feature)))
@@ -306,11 +314,18 @@ class Win32HIDTransport:
                 if pending:
                     # Cancellation is asynchronous. Keep the OVERLAPPED, buffer
                     # and both handles alive until completion (including races).
-                    api.CancelIoEx(handle, c.byref(ov))
-                    api.GetOverlappedResult(handle, c.byref(ov), c.byref(size), True)
+                    cancelled = api.CancelIoEx(handle, c.byref(ov))
+                    error = 0 if cancelled else c.get_last_error()
+                    drained = api.GetOverlappedResult(handle, c.byref(ov), c.byref(size), True)
+                    if not drained and c.get_last_error() not in (995, 1167):
+                        _check(False)
+                    if not cancelled and error != 1168:  # ERROR_NOT_FOUND: completion won
+                        raise c.WinError(error)
         _check(api.GetOverlappedResult(handle, c.byref(ov), c.byref(size), False))
         if not size.value:
             raise OSError("HID disconnected")
+        if size.value > len(self._buf):
+            raise OSError("Invalid HID read count")
         return self._buf.raw[:size.value]
 
     def close(self):
@@ -445,6 +460,7 @@ class CabinetHIDService:
     """
 
     kind = "HID"
+    profiles = frozenset(spec[0] for spec in _DEVICES.values())
     reader_type = _Reader
 
     def _decoder(self, device, transport):
@@ -452,13 +468,17 @@ class CabinetHIDService:
             player = self._config["player"]
             banks = (0, 1) if not player else (player - 1,)
             return lambda report: ((bank, decode_sega_io4(report, bank)) for bank in banks)
+        if device.profile == "npro_dx" and isinstance(transport, Win32HIDTransport):
+            # ReadFile includes a report ID (possibly nonzero). Unlike raw
+            # eight-byte WinUSB frames this is not a touch byte.
+            return lambda data: ((0, decode_npro_dx(data[1:9] if len(data) >= 9 else data)),)
         decode = _DECODERS[device.profile]
         return lambda report: ((0, decode(report)),)
 
     def __init__(self, transport_factory=None, enumerate_devices=None):
         self._factory = transport_factory or Win32HIDTransport
         self._enumerate = enumerate_devices or _enumerate
-        self._config = DEFAULT_CONFIG["hid_input"]
+        self._config = dict(DEFAULT_CONFIG["hid_input"], profiles=dict.fromkeys(self.profiles, True))
         self._bindings = DEFAULT_CONFIG["cabinet_buttons"]["bindings"]
         self._control = threading.RLock()
         self._state = threading.Lock()
@@ -512,7 +532,8 @@ class CabinetHIDService:
     def reload(self, config, bindings=None) -> bool:
         with self._control:
             new = {**self._config, **config}
-            new["profiles"] = {**self._config["profiles"], **config.get("profiles", {})}
+            profiles = {**self._config["profiles"], **config.get("profiles", {})}
+            new["profiles"] = {k: profiles[k] for k in self.profiles}
             if bindings is not None:
                 self._bindings = dict(bindings)
             if new == self._config:
@@ -566,6 +587,8 @@ class CabinetHIDService:
                 if self._failed:
                     return False
                 self._released = True
+                if self._last_error in (f"{self.kind} shutdown timed out", f"{self.kind} settle timed out"):
+                    self._last_error = ""
                 return True
         finally:
             self._control.release()
@@ -582,6 +605,8 @@ class CabinetHIDService:
                 if not self._drain(self._reason):
                     return False
             with self._state:
+                if self._failed:
+                    return False
                 self._cancel.clear()
                 self._released = False
                 self._reason = self._last_error = ""
@@ -595,10 +620,13 @@ class CabinetHIDService:
             self._started = False
             return self._drain("stop")
 
+    def _candidates(self):
+        return self._enumerate()
+
     def _groups(self):
         groups = {}
         config = self._config
-        for d in sorted(self._enumerate(), key=_priority):
+        for d in sorted(self._candidates(), key=_priority):
             if not config["profiles"].get(d.profile):
                 continue
             if d.player and config["player"] not in (0, d.player):

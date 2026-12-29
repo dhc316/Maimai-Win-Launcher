@@ -805,13 +805,14 @@ class LauncherTests(unittest.TestCase):
 
     def test_duplicate_instance_closes_handle_before_any_desktop_setup(self):
         with (patch.object(sys, "platform", "win32"),
-              patch.object(desktop.ctypes, "windll", create=True) as dlls,
+              patch.object(desktop.ctypes, "WinDLL", create=True) as dll,
+              patch.object(desktop.ctypes, "set_last_error", create=True),
+              patch.object(desktop.ctypes, "get_last_error", create=True, return_value=183),
               patch.object(desktop, "WindowGuardService") as service,
               patch.object(desktop, "bind_localhost") as bind,
               self.assertLogs(desktop.log, "WARNING") as logs):
-            kernel = dlls.kernel32
+            kernel = dll.return_value
             kernel.CreateMutexW.return_value = 0x100000001
-            kernel.GetLastError.return_value = 183
             self.assertEqual(desktop.main([]), 0)
             kernel.CreateMutexW.assert_called_once_with(
                 None, False, r"Local\MaimaiWinLauncher_SingleInstance")
@@ -820,6 +821,20 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(self.native.mock_calls, [])
         bind.assert_not_called()
         service.assert_not_called()
+
+    def test_legacy_instance_blocks_renamed_launcher_and_releases_both_handles(self):
+        with (patch.object(desktop.ctypes, "WinDLL", create=True) as dll,
+              patch.object(desktop.ctypes, "set_last_error", create=True),
+              patch.object(desktop.ctypes, "get_last_error", create=True, side_effect=[0, 183]),
+              patch.object(sys, "platform", "win32")):
+            kernel = dll.return_value
+            kernel.CreateMutexW.side_effect = [0x100000001, 0x100000002]
+            with desktop.SingleInstanceLock() as acquired:
+                self.assertFalse(acquired)
+            self.assertEqual(kernel.CreateMutexW.call_args_list, [
+                call(None, False, desktop.SingleInstanceLock.CURRENT),
+                call(None, False, r"Local\MaimaiCabDock_SingleInstance")])
+            self.assertEqual(kernel.CloseHandle.call_args_list, [call(0x100000002), call(0x100000001)])
 
     @unittest.skipUnless(sys.platform == "win32", "Windows named mutex")
     def test_native_single_instance_lock_releases_after_exit(self):

@@ -173,7 +173,7 @@ class ExclusiveTouchTracker:
     def __init__(self, mapper=None, *, timeout_ms=None, clock=perf_counter):
         self.mapper = mapper or TouchSensorMapper()
         self._timeout = None if timeout_ms is None else timeout_ms / 1000
-        self._clock = clock
+        self.timestamp = clock
         self.reset()
 
     def reset(self):
@@ -187,8 +187,11 @@ class ExclusiveTouchTracker:
             self.mask |= bits
         return mask_to_zones(self.mask & ~previous), mask_to_zones(self.mask)
 
+    def expired_since(self, updated):
+        return self._timeout is not None and self.timestamp() - updated > self._timeout
+
     def expire(self):
-        now = self._clock()
+        now = self.timestamp()
         if self._timeout is not None:
             for finger, (_, updated) in list(self._contacts.items()):
                 if now - updated > self._timeout:
@@ -196,7 +199,7 @@ class ExclusiveTouchTracker:
         return self._commit()
 
     def _apply(self, updates):
-        now = self._clock()
+        now = self.timestamp()
         for x, y, finger, pressed in updates:
             if not 0 <= finger < 256:
                 continue

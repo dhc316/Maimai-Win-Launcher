@@ -534,6 +534,21 @@ class ConfigTests(unittest.TestCase):
             autostart.set_autostart(True, "test command", registry=registry)
         registry.DeleteValue.assert_not_called()
 
+    def test_failed_disable_does_not_delete_other_registrations(self):
+        registry = Mock()
+        registry.OpenKey.return_value = nullcontext(object())
+        registry.QueryValueEx.return_value = ("stale command", 1)
+        with self.assertRaises(OSError):
+            autostart.set_autostart(False, registry=registry)
+        registry.DeleteValue.assert_called_once_with(ANY, autostart.VALUE_NAME)
+
+    def test_screen_path_binding_is_optional_and_unambiguous(self):
+        for paths in ({"1": "USB#A", "2": "usb#a "}, {"3": "x"}, {"2": 1}, {"1": "bad\0path"}):
+            with self.assertRaises(ValueError):
+                self.manager.update({"hid_input": {"touch_paths": paths}})
+        cfg = self.manager.update({"hid_input": {"touch_paths": {"2": " USB#B "}}})
+        self.assertEqual(cfg["hid_input"]["touch_paths"], {"1": "", "2": "USB#B"})
+
     def test_cabinet_binding_validation(self):
         for bad in ({"enabled": 1}, {"bindings": []}, {"bindings": {" ": "left"}},
                     {"bindings": {"f2": " "}}, {"bindings": {"f1": 2}},
@@ -1138,6 +1153,89 @@ class CabinetIOTests(unittest.TestCase):
 
 
 class GuardTests(unittest.TestCase):
+    def test_profile_reload_only_restarts_affected_channel(self):
+        guard = fake_service(self, poll_interval=60, process_interval=60)
+        guard.start()
+        hid, usb = guard.hid_service, guard.winusb_service
+        original_hid = hid._thread
+        guard.update_config({"hid_input": {"profiles": dict.fromkeys(usb.profiles, False)}})
+        self.assertIs(hid._thread, original_hid)
+        self.assertTrue(original_hid.is_alive())
+        self.assertIsNone(usb._thread)
+        self.assertTrue(usb.get_status()["released"])
+        status = guard.get_status()["hid_input"]
+        self.assertFalse(status["released"])
+        self.assertEqual(status["release_reason"], "")
+        guard.update_config({"hid_input": {"profiles": {"pdx_touch": True}}})
+        self.assertTrue(usb._thread.is_alive())
+        self.assertIs(hid._thread, original_hid)
+        guard.set_mode("play")
+        guard.update_config({"hid_input": {"player": 2, "profiles": {"fl_touch": True}}})
+        self.assertIsNone(usb._thread)
+        self.assertIsNone(hid._thread)
+        guard.set_mode("debug")
+        for service in (hid, usb):
+            self.assertTrue(service._thread.is_alive())
+            self.assertEqual(service._config["player"], 2)
+
+    def test_settings_form_cannot_break_emergency_yield_or_dispatch_late_edges(self):
+        guard = self.guard
+        guard.start()
+        guard.emergency_recover()
+        guard.update_config({"touch_sensor": {"enabled": True}, "hid_input": {"player": 2}})
+        self.ops.get_foreground_window_owner.return_value = dict(hwnd=1, pid=1, class_name="test")
+        self.assertFalse(guard.should_capture_cabinet_keys())
+        self.assertFalse(guard.should_emit_touch())
+        self.assertIsNone(guard.winusb_service._thread)
+        self.assertIsNone(guard.hid_service._thread)
+        events = []
+        guard.subscribe(events.append)
+        guard.emit_touch_event({"pressed": ["A5"]})
+        guard.emit_cabinet_button("c", "confirm")
+        self.assertFalse(events)
+        guard.set_mode("debug")
+        self.assertTrue(guard.should_capture_cabinet_keys())
+
+    def test_failed_serial_release_is_visible_and_retry_clears_error(self):
+        guard = self.guard
+        serial = guard.touch_listener = Mock()
+        serial.get_status.return_value = dict(connected=False, released=False, last_error="HALT failed")
+        serial.release_sync.return_value = False
+        with self.assertLogs("backend.window_guard", "WARNING"):
+            status = guard.set_mode("play")["hid_input"]
+        self.assertFalse(status["released"])
+        self.assertIn("HALT failed", status["last_error"])
+        self.assertEqual(status["release_reason"], "play_mode")
+        serial.release_sync.return_value = True
+        serial.get_status.return_value = dict(connected=False, released=True, last_error="")
+        status = guard.set_mode("play")["hid_input"]
+        self.assertTrue(status["released"])
+        self.assertEqual(status["last_error"], "")
+
+    def test_stop_during_start_cannot_leave_running_supervisor(self):
+        guard = self.guard
+        entered, proceed = Event(), Event()
+        self.addCleanup(proceed.set)
+        original = guard._start
+        def delayed():
+            entered.set()
+            proceed.wait(2)
+            original()
+        with patch.object(guard, "_start", side_effect=delayed):
+            start = Thread(target=guard.start, daemon=True)
+            stop = Thread(target=guard.stop, daemon=True)
+            start.start()
+            self.assertTrue(entered.wait(1))
+            stop.start()
+            proceed.set()
+            start.join(2)
+            stop.join(2)
+        self.assertFalse(start.is_alive() or stop.is_alive())
+        self.assertTrue(guard._stop.is_set())
+        self.assertFalse(guard._thread.is_alive())
+        for _, service in guard._usb_services():
+            self.assertIsNone(service._thread)
+
     def test_game_handoff_drains_real_hid_worker_before_launch(self):
         device = HIDDevice("io4", 0x0CA3, 0x21, "sega_io4", 0)
         npro = WinUsbDevice("npro", 0x2E3C, 0x5751, "npro_winusb", 1, interface=0)

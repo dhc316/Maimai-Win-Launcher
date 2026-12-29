@@ -88,9 +88,12 @@ class WindowGuardService:
         self.cabinet_key_listener = cabinet_key_listener
         self.cabinet_io_listener = cabinet_io_listener
         self.touch_listener = touch_listener
+        self._lifecycle = threading.RLock()
         self._touch_lock = threading.RLock()
         # Present while yielded; None means release still needs confirmation.
         self._input_releases = {}
+        self._input_failures = {}
+        self._reloading_usb = False
         self._emergency_yield = False
         self._handing_off = False
         self.on_hud_expand = on_hud_expand
@@ -117,10 +120,10 @@ class WindowGuardService:
         self.config = config_manager.load()
         self.hid_service = hid_service if hid_service is not None else CabinetHIDService()
         if hid_service is None:
-            self.hid_service.reload(self.config["hid_input"])
+            self.hid_service.reload(self._channel_config("hid", self.config["hid_input"]))
         self.winusb_service = winusb_service if winusb_service is not None else CabinetWinUsbService()
         if winusb_service is None:
-            self.winusb_service.reload(self.config["hid_input"])
+            self.winusb_service.reload(self._channel_config("winusb", self.config["hid_input"]))
         self.mode = self.config["mode"]
         self._previous_mode = None
         self.sinmai_running = False
@@ -168,21 +171,38 @@ class WindowGuardService:
     def _usb_services(self):
         return (("hid", self.hid_service), ("winusb", self.winusb_service))
 
+    @staticmethod
+    def _channel_config(name, config):
+        profiles = CabinetHIDService.profiles if name == "hid" else CabinetWinUsbService.profiles
+        enabled = config["enabled"] and any(config["profiles"][p] for p in profiles)
+        channel = dict(config, enabled=enabled)
+        if name == "hid":
+            channel.pop("touch_paths", None)
+        return channel
+
     def _input_status(self, touch):
         snapshots = [service.get_status() for _, service in self._usb_services()]
         # An absent or incomplete status must never confirm a handoff.
         usb = [status if isinstance(status, dict) else {} for status in snapshots]
         released = (all(isinstance(s, dict) and s.get("released") is True and not s.get("connected")
+                        and not s.get("connected_devices")
                         for s in [touch, *usb])
                     and all(self._input_releases.get(k, "") is not None for k in ("serial", "hid", "winusb")))
 
-        def merged(key):
-            return "; ".join(dict.fromkeys(s[key] for s in usb if s.get(key)))
+        errors = [s.get("last_error") for s in usb]
+        reasons = [s.get("release_reason") for s in usb if s.get("enabled", True) or not s.get("released")]
+        for name, (reason, error) in self._input_failures.items():
+            reasons.append(reason)
+            errors.append(error)
+            if name == "serial" and isinstance(touch, dict):
+                errors.append(touch.get("last_error"))
+        def merged(values):
+            return "; ".join(dict.fromkeys(v for v in values if v))
 
         return dict(enabled=self.config["hid_input"]["enabled"],
-                    connected=any(s.get("connected") for s in usb),
-                    connected_devices=[d for s in usb for d in s.get("connected_devices", [])],
-                    released=released, release_reason=merged("release_reason"), last_error=merged("last_error"))
+                    connected=any(s.get("connected") or s.get("connected_devices") for s in usb),
+                    connected_devices=[d for s in usb for d in s.get("connected_devices") or ()],
+                    released=released, release_reason=merged(reasons), last_error=merged(errors))
 
     def _launch_pending(self) -> bool:
         # Only a process scan can safely end the handoff.
@@ -198,18 +218,19 @@ class WindowGuardService:
         return self._can_hold_inputs() and sensor["enabled"] and bool(sensor["port"])
 
     def _should_hold_hid(self) -> bool:
-        return self._can_hold_inputs() and self.config["hid_input"]["enabled"]
+        config = self.config["hid_input"]
+        return self._can_hold_inputs() and config["enabled"] and any(config["profiles"].values())
 
     def _hid_button(self, key, action):
         with self._lock:
-            if (not self._should_hold_hid() or not self.should_capture_cabinet_keys()
+            if (self._reloading_usb or not self._should_hold_hid() or not self.should_capture_cabinet_keys()
                     or not self.config["cabinet_buttons"]["io_hid_enabled"]):
                 return
         self.emit_cabinet_button(key, action)
 
     def _hid_touch(self, pressed, active):
         with self._lock:
-            if not self._should_hold_hid() or self.calibration_open:
+            if self._reloading_usb or not self._should_hold_hid() or self.calibration_open:
                 return
         self.emit_touch_event(dict(type="touch_event", pressed=pressed, active=active))
 
@@ -219,6 +240,8 @@ class WindowGuardService:
 
     def emit_touch_event(self, event: dict):
         with self._lock:
+            if not self._can_hold_inputs() or self.calibration_open:
+                return
             if self.panel_open:
                 pressed = list(event.get("pressed") or ())
                 if any(zone in ("D2", "E2", "A8", "A5") for zone in pressed):
@@ -237,7 +260,12 @@ class WindowGuardService:
             try:
                 with self._lock:
                     old = self.config
-                    yield
+                    try:
+                        yield
+                    finally:
+                        changed = (self.config["hid_input"] != old["hid_input"]
+                                   or self.config["cabinet_buttons"]["bindings"] != old["cabinet_buttons"]["bindings"])
+                        self._reloading_usb = changed and not self._stop.is_set()
             finally:
                 if not self._stop.is_set():
                     with self._lock:
@@ -256,19 +284,40 @@ class WindowGuardService:
                             reason = "game_detected"
                         elif self.mode == "play":
                             reason = "play_mode"
-                    self._release_touch(reason or "inactive", serial=not hold, hid=not hold_hid)
-                    if self.touch_listener and sensor != old["touch_sensor"]:
-                        self.touch_listener.reload(sensor)
-                    for name, service in self._usb_services():
-                        if hid != old["hid_input"] or bindings != old["cabinet_buttons"]["bindings"]:
-                            if service.reload(hid, bindings) is False:
-                                self._input_releases[name] = None
-                        if hold_hid and name in self._input_releases:
-                            if service.resume() is not False:
-                                del self._input_releases[name]
-                    if hold and "serial" in self._input_releases:
-                        self.touch_listener.resume()
-                        del self._input_releases["serial"]
+                    try:
+                        self._release_touch(reason or "inactive", serial=not hold, hid=not hold_hid)
+                        if self.touch_listener and sensor != old["touch_sensor"]:
+                            self.touch_listener.reload(sensor)
+                        for name, service in self._usb_services():
+                            channel = self._channel_config(name, hid)
+                            if changed and service.reload(channel, bindings) is False:
+                                self._mark_release(name, None, ("config_change", f"{service.kind} reload failed"))
+                            was_disabled = not self._channel_config(name, old["hid_input"])["enabled"]
+                            if (hold_hid and channel["enabled"] and not self._stop.is_set()
+                                    and (name in self._input_releases or was_disabled)):
+                                if service.resume() is not False:
+                                    self._mark_release(name, "")
+                                else:
+                                    self._mark_release(name, None, ("resume", f"{service.kind} resume failed"))
+                        if hold and "serial" in self._input_releases and not self._stop.is_set():
+                            self.touch_listener.resume()
+                            self._mark_release("serial", "")
+                    finally:
+                        with self._lock:
+                            self._reloading_usb = False
+
+    def _mark_release(self, name, reason, failure=None):
+        # Status snapshots take _lock, never _touch_lock (workers call back
+        # during drain). Publish the result and its diagnostic atomically.
+        with self._lock:
+            if reason == "":
+                self._input_releases.pop(name, None)
+            else:
+                self._input_releases[name] = reason
+            if failure:
+                self._input_failures[name] = failure
+            else:
+                self._input_failures.pop(name, None)
 
     def _release_touch(self, reason, *, required=False, serial=True, hid=True):
         # Never short-circuit the other device's cleanup, even on an exception.
@@ -280,7 +329,8 @@ class WindowGuardService:
         ):
             if listener is None or (not required and self._input_releases.get(name) == reason):
                 continue
-            self._input_releases[name] = None
+            self._mark_release(name, None)
+            error = f"{label} release not confirmed"
             try:
                 options = {}
                 # Leave at least 300 ms for cancellation even at the top of
@@ -288,10 +338,12 @@ class WindowGuardService:
                 if name != "serial" and self.config["hid_input"]["release_settle_ms"] > 1200:
                     options["timeout"] = 1.5 + self.config["hid_input"]["release_settle_ms"] / 1000
                 if listener.release_sync(reason=reason, **options) is True:
-                    self._input_releases[name] = reason
+                    self._mark_release(name, reason)
                     continue
-            except Exception:
+            except Exception as exc:
+                error = f"{label}: {exc}"
                 log.exception("%s release failed: %s", name, reason)
+            self._mark_release(name, None, (reason, error))
             failures.append(label)
         if failures:
             if required:
@@ -316,7 +368,7 @@ class WindowGuardService:
 
     def should_capture_cabinet_keys(self) -> bool:
         with self._lock:
-            if (self._stop.is_set() or not self.config["cabinet_buttons"]["enabled"]
+            if (self._stop.is_set() or self._emergency_yield or not self.config["cabinet_buttons"]["enabled"]
                     or self.mode != "debug" or self.fullscreen_yielding or self.game_running
                     or self._launch_deadline is not None or self._handing_off
                     or self.calibration_open):
@@ -338,6 +390,8 @@ class WindowGuardService:
 
     def emit_cabinet_button(self, key: str, action: str):
         with self._lock:
+            if not self._can_hold_inputs() or self.calibration_open:
+                return
             kind = "panel_button" if self.panel_open else "cabinet_button"
         self._broadcast({"type": kind, "key": key, "action": action,
                          "ts": time.time()})
@@ -360,12 +414,13 @@ class WindowGuardService:
             self._app_hwnds.discard(hwnd)
 
     def start(self):
-        try:
-            with self._touch_lock:
-                self._start()
-        except BaseException:
-            self.stop()
-            raise
+        with self._lifecycle:
+            try:
+                with self._touch_lock:
+                    self._start()
+            except BaseException:
+                self.stop()
+                raise
 
     def _start(self):
         if isinstance(self.autostart, startup_ops.ConfiguredAutostart):
@@ -379,6 +434,7 @@ class WindowGuardService:
                     return
                 self._recover_stale_state()
                 self._stop.clear()
+                self._reloading_usb = False
                 self._emergency_yield = False
                 if self.hotkeys:
                     self.hotkeys.start(self.config["hotkeys"], self.handle_hotkey)
@@ -403,10 +459,12 @@ class WindowGuardService:
                 sensor = self.config["touch_sensor"]
                 hold = self._should_hold_touch_port()
                 hold_hid = self._should_hold_hid()
-            self._input_releases.clear()
-            for _, service in self._usb_services():
-                service.start(self.config["hid_input"], buttons["bindings"],
-                              self._hid_button, self._hid_touch, paused=not hold_hid)
+                self._input_releases.clear()
+                self._input_failures.clear()
+            for name, service in self._usb_services():
+                channel = self._channel_config(name, self.config["hid_input"])
+                service.start(channel, buttons["bindings"], self._hid_button, self._hid_touch,
+                              paused=not hold_hid or not channel["enabled"])
             if not hold_hid:
                 self._release_touch("startup_yield", serial=False)
             if self.touch_listener:
@@ -417,12 +475,16 @@ class WindowGuardService:
                 self.touch_listener.start(sensor if hold else dict(sensor, enabled=False),
                                           self.should_emit_touch, self.emit_touch_event)
                 if not hold:
-                    self._input_releases.pop("serial", None)
+                    self._mark_release("serial", "")
                     self._release_touch("startup_yield", hid=False)
                     self.touch_listener.reload(sensor)
             self._thread.start()
 
     def stop(self):
+        with self._lifecycle:
+            self._stop_and_join()
+
+    def _stop_and_join(self):
         self._stop.set()
         thread = self._thread
         try:
@@ -991,7 +1053,9 @@ class WindowGuardService:
                 self._check_geometry_bounds(patch)
             self._apply_config(self.config_manager.update(patch), reset_mode="mode" in patch,
                                sync_taskbar="hide_native_taskbar" in patch)
-            if patch.keys() & {"touch_sensor", "hid_input", "mode"}:
+            # Saving the settings form always posts both input sections.
+            # Only an explicit mode selection may end emergency yield.
+            if "mode" in patch:
                 self._emergency_yield = False
         return self.get_status()
 

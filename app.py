@@ -32,41 +32,55 @@ BASE_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).r
 HOST = "127.0.0.1"
 TASKBAR_TITLE = "Maimai-Win-Launcher Taskbar"
 DESKTOP_TITLE = "Maimai-Win-Launcher Desktop"
-log = logging.getLogger(__name__)
+log = logging.getLogger("backend.launcher")
 
 
 class SingleInstanceLock:
     """Keep the session-local mutex alive until launcher cleanup finishes."""
 
-    def __init__(self, name=r"Local\MaimaiWinLauncher_SingleInstance"):
+    CURRENT = r"Local\MaimaiWinLauncher_SingleInstance"
+    LEGACY = r"Local\MaimaiCabDock_SingleInstance"
+
+    def __init__(self, name=CURRENT):
         self.name = name
-        self._handle = None
+        self._handles = []
 
     def __enter__(self):
         if sys.platform != "win32":
             return True
 
-        kernel32 = ctypes.windll.kernel32
+        kernel32 = ctypes.WinDLL("kernel32.dll", use_last_error=True)
         create = kernel32.CreateMutexW
         create.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
         create.restype = wintypes.HANDLE
         kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
         kernel32.CloseHandle.restype = wintypes.BOOL
-        get_error = kernel32.GetLastError
-        get_error.restype = wintypes.DWORD
+        self._close = kernel32.CloseHandle
+        # An old logon task can still start the previous binary. Hold both
+        # names until shutdown; custom names remain isolated for tests.
+        names = (self.name, self.LEGACY) if self.name == self.CURRENT else (self.name,)
+        try:
+            for name in names:
+                ctypes.set_last_error(0)
+                handle = create(None, False, name)
+                error = ctypes.get_last_error()
+                if not handle:
+                    raise ctypes.WinError(error)
+                self._handles.append(handle)
+                if error == 183:  # ERROR_ALREADY_EXISTS
+                    return False
+            return True
+        except BaseException:
+            self._release()
+            raise
 
-        # Only the existence of the object matters; we never own the mutex.
-        handle = create(None, False, self.name)
-        error = get_error()
-        if not handle:
-            raise ctypes.WinError(error)
-        self._handle = handle
-        return error != 183  # ERROR_ALREADY_EXISTS
+    def _release(self):
+        while self._handles:
+            if not self._close(self._handles.pop()):
+                log.warning("Mutex close failed: %s", ctypes.get_last_error())
 
     def __exit__(self, exc_type, exc_value, traceback):
-        if self._handle is not None:
-            ctypes.windll.kernel32.CloseHandle(self._handle)
-            self._handle = None
+        self._release()
 
 
 def bind_localhost(preferred=18920):
@@ -460,7 +474,7 @@ def _run(args):
                                                log_config=None, access_log=False,
                                                timeout_graceful_shutdown=3))
         thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]},
-                                  daemon=True, name="CabDockAPI")
+                                  daemon=True, name="MaimaiWinLauncherAPI")
 
         def request_stop(signum, frame):
             shutdown.set()

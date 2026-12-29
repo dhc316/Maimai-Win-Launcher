@@ -70,7 +70,7 @@ def set_autostart(enabled: bool, command: str | None = None, reg_path=RUN_KEY,
         _delete_run_value(reg, reg_path, value_name)
     status = get_autostart_status(reg_path, value_name, registry=reg)
     if reg_path == RUN_KEY and value_name == VALUE_NAME:
-        if enabled and status["command"] != command:
+        if status["enabled"] != enabled or (enabled and status["command"] != command):
             raise OSError("Startup Run value verification failed")
         _delete_run_value(reg, reg_path, LEGACY_VALUE_NAME)
     return status
@@ -205,7 +205,9 @@ class ConfiguredAutostart:
             if self._task is None:
                 status = set_autostart(enabled, command=self.command, **self._registry)
                 if sys.platform == "win32" and not self._registry:
-                    LogonTask().remove_legacy()
+                    task = LogonTask()
+                    task.remove()
+                    task.remove_legacy()
                 return status
             if enabled:
                 self._task.register(self.command)
@@ -213,7 +215,8 @@ class ConfiguredAutostart:
                 self._task.remove()
             self._cached = self._task.query()
             if (self._cached["enabled"] != enabled
-                    or enabled and self._cached["command"] != self.command):
+                    or enabled and self._cached["command"] != self.command
+                    or not enabled and self._cached["command"]):
                 raise OSError("Startup task verification failed")
             set_autostart(False, **self._registry)
             self._task.remove_legacy()

@@ -141,6 +141,60 @@ class TransportTests(unittest.TestCase):
         self.api.HidD_FreePreparsedData.assert_called_once()
         self.assertEqual(self.api.CloseHandle.call_args_list, [call(91), call(92), call(93)])
 
+    def test_native_npro_nonzero_report_id_does_not_shift_touch_bytes(self):
+        d = device(0x2e3c, 0x5752)
+        decoder = hid.CabinetHIDService()._decoder(d, hid.Win32HIDTransport(d))
+        packet = (1 << 33).to_bytes(6, "little") + b"\x10\x01"
+        for data in (packet, b"\x00" + packet, b"\x01" + packet + bytes(7)):
+            self.assertEqual(list(decoder(data)), [(0, hid.HIDFrame(16, True, 1 << 33))])
+
+    def test_caps_failure_frees_preparsed_data_and_rejects_short_collection(self):
+        self.api.HidP_GetCaps.side_effect = None
+        self.api.HidP_GetCaps.return_value = -1
+        with self.assertRaisesRegex(OSError, "HidP_GetCaps"):
+            self.t.open()
+        self.t.close()
+        self.api.HidD_FreePreparsedData.assert_called_once()
+        self.api.CloseHandle.assert_called_once_with(91)
+        self.api.CreateFileW.side_effect = [94]
+        self.api.HidP_GetCaps.return_value = 0x110000
+        with self.assertRaisesRegex(OSError, "too short"):
+            self.t.open()
+        self.t.close()
+        self.assertEqual(self.api.HidD_FreePreparsedData.call_count, 2)
+        self.api.HidD_GetFeature.assert_not_called()
+
+    def test_cancel_failure_drains_even_when_completion_wins(self):
+        self.t.open()
+        api = self.api
+        api.ReadFile.return_value = api.CancelIoEx.return_value = False
+        api.WaitForMultipleObjects.return_value = 0
+        api.GetOverlappedResult.return_value = True
+        self.error.side_effect = [997, 1168, 997, 5]
+        self.assertIsNone(self.t.read(Event()))
+        with self.assertRaises(OSError):
+            self.t.read(Event())
+        self.assertEqual(api.GetOverlappedResult.call_count, 2)
+        self.assertTrue(api.GetOverlappedResult.call_args.args[-1])
+
+    def test_device_detail_fixed_size_and_path_offset(self):
+        api = self.api
+        api.SetupDiGetClassDevsW.return_value = 123
+        api.SetupDiEnumDeviceInterfaces.side_effect = [True, False]
+        path = "HID#VID_2E3C&PID_5751"
+        raw = c.create_unicode_buffer(path)
+        self.error.side_effect = [122, 259]
+        def detail(devs, iface, buf, size, required, info):
+            if buf is None:
+                required._obj.value = 4 + c.sizeof(raw)
+                return False
+            self.assertEqual(hid._DWORD.from_buffer(buf).value, 8 if c.sizeof(c.c_void_p) == 8 else 6)
+            c.memmove(c.addressof(buf) + 4, raw, c.sizeof(raw))
+            return True
+        api.SetupDiGetDeviceInterfaceDetailW.side_effect = detail
+        self.assertEqual(hid.enumerate_interfaces(api, None, hid.identify_device), [hid.identify_device(path)])
+        api.SetupDiDestroyDeviceInfoList.assert_called_once_with(123)
+
     def test_small_feature_and_p1(self):
         self.feature_length = 7
         self.player = 0

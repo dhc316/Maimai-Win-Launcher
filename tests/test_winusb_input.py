@@ -31,6 +31,13 @@ def raw(zone):
 
 
 class MappingTests(unittest.TestCase):
+    def test_zero_radius_half_open_edges_and_flipped_coordinates(self):
+        mapper = TouchSensorMapper(0, 0, 1440, 1440, flip=True, radius=0, e=0)
+        # AquaMai's strict ray crossing includes left/top, excludes right/bottom.
+        for x, y, expected in ((930, 350, True), (1090, 430, False), (950, 510, False),
+                               (930, 430, True), (1000, 350, True)):
+            self.assertEqual(bool(mapper.parse_touch_point(y, x) & 1 << 27), expected)
+
     def test_zones_and_bounds(self):
         mapper = TouchSensorMapper()
         self.assertEqual(len(CENTERS), len(TOUCH_ZONES))
@@ -93,6 +100,45 @@ COMPACT_IDS = bytes.fromhex("05 0d 85 02 09 51 95 0a 75 08 81 02")
 
 
 class DecoderTests(unittest.TestCase):
+    def test_npro_every_bit_including_high_padding_and_split_reads(self):
+        zones = [f"{bank}{n}" for bank in "ABCDE" for n in range(1, 3 if bank == "C" else 9)]
+        self.assertEqual(list(TOUCH_ZONES), zones)
+        decoder = usb.NProDecoder()
+        for bit, zone in enumerate(zones):
+            packet = ((1 << bit) | (0x3fff << 34)).to_bytes(6, "little") + b"\x80\x01"
+            self.assertEqual(decoder.feed(packet[:3]), [])
+            frame, = decoder.feed(packet[3:])
+            self.assertEqual(usb.hid.mask_to_zones(frame.touch), [zone])
+            self.assertEqual(frame, usb.hid.decode_npro_dx(b"\0" + packet))
+
+    def test_expired_partial_snapshot_never_resurrects_on_late_continuation(self):
+        for profile in ("pdx_touch", "fl_touch"):
+            now = [0]
+            tracker = ExclusiveTouchTracker(timeout_ms=20, clock=lambda: now[0])
+            dec = usb.TouchDecoder(profile, tracker=tracker)
+            fl = profile == "fl_touch"
+            self.assertEqual(dec.feed(report(7, *[A1] * 6, fl=fl)), [])
+            now[0] = 0.03
+            self.assertEqual(dec.feed(report(0, E8, fl=fl)), [])
+            self.assertFalse(dec.pending or dec.remaining)
+            self.assertEqual(dec.feed(report(1, E8, fl=fl))[-1].touch, 1 << 33)
+            self.assertEqual(dec.feed(report(255, A1, fl=fl)), [])
+            self.assertEqual(dec.remaining, 0)
+
+    def test_idle_baseline_and_same_zone_finger_replacement_are_atomic(self):
+        dec = usb.TouchDecoder("fl_touch")
+        self.assertEqual(dec.feed(b""), [HIDFrame(0, False)])
+        self.assertEqual(dec.feed(b""), [])
+        self.assertEqual(dec.feed(report(1, A1, fl=True)), [HIDFrame(0, False, 1)])
+        replacement = (7, 3, 0, 1, 1)
+        self.assertEqual(dec.feed(report(2, UP, replacement, fl=True)), [HIDFrame(0, False, 1)])
+
+    def test_descriptor_does_not_inherit_interface_or_accept_broken_stack(self):
+        for tail in ("09 22 a1 02", "c0", "a4", "b4"):
+            self.assertEqual(usb.parse_fl_layout(COMPACT_IDS + bytes.fromhex(tail)), usb.ERASER)
+        self.assertEqual(usb.report_descriptor_length(CONFIG[:18] + b"\x02\x04" + CONFIG[18:]), 0)
+        self.assertEqual(usb.report_descriptor_length(CONFIG[:12] + b"\x01" + CONFIG[13:]), 0)
+
     def test_bulk_all_splits_including_padded_bits(self):
         full = bytes([255]) * 8
         packet = bytes(8) + full + bytes.fromhex("01 00 00 00 02 00 80 fe")
@@ -194,6 +240,27 @@ class ServiceTests(unittest.TestCase):
         port = self.ports.get(timeout=2)
         self.assertTrue(port.reading.wait(1))
         return port
+
+    def test_explicit_screen_paths_filter_before_open_and_survive_player_switch(self):
+        self.devices = [FL, PDX]
+        self.start(player=1, touch_paths={"1": PDX.path.lower(), "2": FL.path})
+        first = self.port()
+        self.assertEqual((first.d.path, first.d.player), (PDX.path, 1))
+        self.assertTrue(self.ports.empty())
+        self.assertTrue(self.service.reload({"player": 2}))
+        self.assertTrue(first.closed.is_set())
+        second = self.port()
+        self.assertEqual((second.d.path, second.d.player), (FL.path, 2))
+        self.assertTrue(self.service.reload({"profiles": {"adx_hid": False}}))
+        self.assertFalse(second.closed.is_set())
+
+    def test_first_press_after_idle_timeout_is_dispatched(self):
+        self.devices = [PDX]
+        self.start()
+        port = self.port()
+        port.reports.put(b"")
+        port.reports.put(report(0, (7, 2, 0, 0, 0), compact=True))
+        self.assertEqual(self.touches.get(timeout=1), (["A1"], ["A1"]))
 
     def test_stream_reconnect_baseline_and_filter(self):
         p2 = usb.identify_device("USB#vid_2e3c&pid_5752")
@@ -349,6 +416,80 @@ class NativeTests(unittest.TestCase):
         api.WinUsb_QueryInterfaceSettings.side_effect = interface
         api.WinUsb_QueryPipe.side_effect = pipe
 
+    def test_associated_endpoint_owns_read_policy_abort_and_free(self):
+        associated = 0x100000011 if c.sizeof(c.c_void_p) == 8 else 101
+        def get_interface(primary, index, ptr):
+            self.assertEqual((primary, index), (100, 0))
+            ptr._obj.value = associated
+            return True
+        def settings(handle, alt, ptr):
+            self.assertEqual(alt, 0)
+            ptr._obj.number = int(handle == associated)
+            ptr._obj.endpoints = 1
+            return True
+        def pipe(handle, alt, index, ptr):
+            ptr._obj.type = 3
+            ptr._obj.id = 0x82 if handle == associated else self.primary_pipe
+            return True
+        def read(handle, endpoint, buf, length, count, ov):
+            self.assertEqual((handle, endpoint, length, ov), (associated, 0x82, 64, None))
+            buf[:3] = [2, 4, 8]
+            count._obj.value = 3
+            return True
+        self.api.WinUsb_GetAssociatedInterface.side_effect = get_interface
+        self.api.WinUsb_QueryInterfaceSettings.side_effect = settings
+        self.api.WinUsb_QueryPipe.side_effect = pipe
+        self.api.WinUsb_ReadPipe.side_effect = read
+        for suffix, self.primary_pipe in (("", 0x81), ("&mi_01", 0x81), ("&mi_00", 0x83)):
+            transport = usb.WinUsbTransport(usb.identify_device("USB#vid_3356&pid_3003" + suffix))
+            self.assertEqual(transport.open().interface, 1)
+            self.assertEqual(self.api.WinUsb_SetPipePolicy.call_args.args[:2], (associated, 0x82))
+            self.assertEqual(transport.read(Event()), b"\x02\x04\x08")
+            transport.interrupt()
+            transport.close()
+            self.assertEqual(self.api.method_calls[-4:], [
+                call.WinUsb_AbortPipe(associated, 0x82), call.WinUsb_Free(associated),
+                call.WinUsb_Free(100), call.CloseHandle(99)])
+
+    def test_single_interface_at32_and_associated_failure_rollback(self):
+        dev = usb.identify_device("USB#vid_3356&pid_3003")
+        self.api.WinUsb_GetAssociatedInterface.return_value = False
+        self.error.return_value = 259
+        t = usb.WinUsbTransport(dev)
+        self.assertEqual(t.open().interface, 0)
+        t.close()
+        self.error.return_value = 5
+        t = usb.WinUsbTransport(dev)
+        with self.assertRaises(OSError):
+            t.open()
+        t.close()
+        self.assertEqual(self.api.method_calls[-2:], [call.WinUsb_Free(100), call.CloseHandle(99)])
+
+    def test_invalid_pipe_and_control_lengths(self):
+        self.pipes = [(1, 0x81)]
+        self.api.WinUsb_GetAssociatedInterface.return_value = False
+        self.error.return_value = 259
+        t = usb.WinUsbTransport(FL)
+        with self.assertRaises(OSError):
+            t.open()
+        t.close()
+        self.pipes = [(3, 0x81)]
+        t = usb.WinUsbTransport(FL)
+        t.open()
+        for size in (-1, 4097, 65536):
+            with self.assertRaises(ValueError):
+                t.control(0x81, 6, 0x2200, 0, size)
+        self.api.WinUsb_ControlTransfer.assert_not_called()
+        def transfer(handle, packet, buf, size, count, ov):
+            self.assertEqual(bytes(buf), b"\x04\x02\x00")
+            self.assertEqual(size, packet.length)
+            count._obj.value = size + 1
+            return True
+        self.api.WinUsb_ControlTransfer.side_effect = transfer
+        with self.assertRaises(OSError):
+            t.control(0x21, 9, 0x304, 0, memoryview(b"\x04!\x02!\x00!")[::2])
+        t.close()
+
     def test_bulk_policy_read_abort_free_close(self):
         t = usb.WinUsbTransport(NPRO)
         t.open()
@@ -378,7 +519,7 @@ class NativeTests(unittest.TestCase):
             if d == FL:
                 def transfer(handle, packet, buf, length, transferred, ov):
                     self.assertEqual(bytes(packet), bytes.fromhex("21 09 04 03 00 00 03 00"))
-                    self.assertEqual(buf.raw, bytes([4, 2, 0]))
+                    self.assertEqual(bytes(buf), bytes([4, 2, 0]))
                     transferred._obj.value = length
                     return True
                 self.api.WinUsb_ControlTransfer.side_effect = transfer
@@ -454,6 +595,31 @@ class NativeTests(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "win32", "Windows SetupAPI")
 class WindowsTests(unittest.TestCase):
+    def test_abi_layout_and_native_signatures(self):
+        hid = usb.hid
+        width = c.sizeof(c.c_void_p)
+        self.assertEqual(c.sizeof(hid._Interface), 24 + width)
+        self.assertEqual(c.sizeof(hid._Attributes), 12)
+        self.assertEqual(c.sizeof(hid._Caps), 64)
+        self.assertEqual(c.sizeof(hid._Overlapped), 3 * width + 8)
+        self.assertEqual(hid._Overlapped.event.offset, 2 * width + 8)
+        self.assertEqual((c.sizeof(usb._SetupPacket), c.alignment(usb._SetupPacket)), (8, 1))
+        self.assertEqual(c.sizeof(usb._InterfaceDescriptor), 9)
+        self.assertEqual((c.sizeof(usb._Pipe), usb._Pipe.packet_size.offset), (12, 6))
+        api = usb._api()
+        for name, fn in vars(api).items():
+            if name.startswith("WinUsb_"):
+                self.assertEqual(fn.restype, c.c_int32)
+                self.assertEqual(fn.argtypes[0], c.c_void_p)
+        self.assertEqual(api.WinUsb_Initialize.argtypes[1], c.POINTER(c.c_void_p))
+        self.assertEqual(api.WinUsb_ControlTransfer.argtypes[1], usb._SetupPacket)
+        self.assertEqual(api.WinUsb_ReadPipe.argtypes[1:], [
+            c.c_ubyte, c.POINTER(c.c_ubyte), c.c_uint32, c.POINTER(c.c_uint32), c.POINTER(hid._Overlapped)])
+        self.assertEqual(api.CreateFileW.restype, c.c_void_p)
+        self.assertEqual(api.HidD_GetPreparsedData.argtypes[1], c.POINTER(c.c_void_p))
+        self.assertEqual(api.HidD_GetFeature.restype, c.c_ubyte)
+        self.assertEqual(api.CancelIoEx.argtypes[1], c.POINTER(hid._Overlapped))
+
     def test_native_scans_do_not_accumulate_handles(self):
         kernel = c.WinDLL("kernel32.dll", use_last_error=True)
         count = kernel.GetProcessHandleCount
