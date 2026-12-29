@@ -1,4 +1,4 @@
-"""Native Windows operations. Importing this module does not change OS state."""
+"""Native Windows operations for Maimai-Win-Launcher. Import has no OS side effects."""
 import ctypes as c
 from ctypes import wintypes as w
 import logging
@@ -513,6 +513,11 @@ def _known_folder(folder_id: UUID) -> Path | None:
     return None
 
 
+def is_launcher_shortcut(value: str) -> bool:
+    folded = value.casefold()
+    return any(alias in folded for alias in ("maimai-win-launcher", "maimaiwinlauncher", "maimaicabdock"))
+
+
 def scan_windows_desktop_shortcuts() -> list[dict]:
     """Merge desktop entries by filename, preferring the user's copy."""
     desktops = [("user", _known_folder(FOLDERID_Desktop) or Path.home() / "Desktop")]
@@ -530,7 +535,7 @@ def scan_windows_desktop_shortcuts() -> list[dict]:
         for entry in entries:
             ext = entry.suffix.lower()
             name = entry.name.casefold()
-            if (name.startswith(".") or name == "desktop.ini" or "maimaicabdock" in name
+            if (name.startswith(".") or name == "desktop.ini" or is_launcher_shortcut(name)
                     or ext not in {".lnk", ".url", ".exe", ".bat", ".cmd"}):
                 continue
             try:

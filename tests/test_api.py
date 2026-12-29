@@ -40,6 +40,7 @@ class ApiTests(unittest.TestCase):
         return response.json()
 
     def test_status_config_and_monitors(self):
+        self.assertEqual(self.client.app.title, "Maimai-Win-Launcher")
         status = self.client.get("/api/status").json()
         self.assertEqual(set(status), {
             "game_running", "active_game_names",
@@ -323,6 +324,8 @@ class ApiTests(unittest.TestCase):
         self.guard.update_config({"desktop_apps": [{"id": "old", "name": "Old", "path": "0.lnk"}]})
         self.ops.scan_windows_desktop_shortcuts.return_value = [
             dict(name="MaimaiCabDock", path="self.lnk"),
+            dict(name="Maimai-Win-Launcher", path="new.lnk"),
+            dict(name="Launcher", path="MY-MAIMAIWINLAUNCHER.exe"),
             dict(name="Dock", path="my-MAIMAICABDOCK.exe"),
             dict(name="0", path="0.lnk"), dict(name="duplicate", path=" 0.LNK "),
         ] + [dict(name=str(i), path=f"{i}.lnk") for i in range(1, 20)]
@@ -769,7 +772,7 @@ class LauncherTests(unittest.TestCase):
             kernel.GetLastError.return_value = 183
             self.assertEqual(desktop.main([]), 0)
             kernel.CreateMutexW.assert_called_once_with(
-                None, False, r"Local\MaimaiCabDock_SingleInstance")
+                None, False, r"Local\MaimaiWinLauncher_SingleInstance")
             kernel.CloseHandle.assert_called_once_with(0x100000001)
         self.assertIn("already running", logs.output[0])
         self.assertEqual(self.native.mock_calls, [])
@@ -778,7 +781,7 @@ class LauncherTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "Windows named mutex")
     def test_native_single_instance_lock_releases_after_exit(self):
-        name = rf"Local\MaimaiCabDock_Test_{os.getpid()}"
+        name = rf"Local\MaimaiWinLauncher_Test_{os.getpid()}"
         with desktop.SingleInstanceLock(name) as first:
             self.assertTrue(first)
             with desktop.SingleInstanceLock(name) as second:
@@ -887,7 +890,7 @@ class LauncherTests(unittest.TestCase):
                 desktop.main(["--headless", "--allow-multiple", "--config", str(folder / "config.json")])
                 exits.register.assert_called_once_with(service.return_value.stop)
                 exits.unregister.assert_not_called()
-                output = (folder / "MaimaiCabDock.log").read_text(encoding="utf-8")
+                output = (folder / "Maimai-Win-Launcher.log").read_text(encoding="utf-8")
                 self.assertIn("GetLastError=87", output)
                 self.assertIn(str(ORIGINAL), output)
             finally:
@@ -903,11 +906,14 @@ class LauncherTests(unittest.TestCase):
               patch.object(desktop, "WindowGuardService") as service,
               patch.object(desktop.uvicorn, "Server"),
               patch.object(desktop.signal, "signal"),
+              patch.object(autostart, "LogonTask") as task,
               patch.object(autostart, "set_autostart") as register):
             service.return_value.native_taskbar_hidden = False
             desktop.main(["--headless", "--allow-multiple", "--config", str(config)])
             lock.assert_not_called()
             service.call_args.kwargs["autostart"].set_autostart(True)
+            if sys.platform == "win32":
+                task.return_value.remove_legacy.assert_called_once_with()
             register.assert_called_once_with(True, command=autostart.build_autostart_command(
                 config_path=config))
 

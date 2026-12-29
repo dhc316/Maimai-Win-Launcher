@@ -14,7 +14,8 @@ else:
     winreg = None
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-VALUE_NAME = "MaimaiCabDock"
+VALUE_NAME = "Maimai-Win-Launcher"
+LEGACY_VALUE_NAME = "MaimaiCabDock"
 
 
 def build_autostart_command(app_entry: Path | None = None,
@@ -46,6 +47,14 @@ def get_autostart_status(reg_path=RUN_KEY, value_name=VALUE_NAME, *, registry=No
     return {"enabled": False, "command": ""}
 
 
+def _delete_run_value(reg, reg_path, value_name):
+    try:
+        with reg.OpenKey(reg.HKEY_CURRENT_USER, reg_path, 0, reg.KEY_SET_VALUE) as key:
+            reg.DeleteValue(key, value_name)
+    except FileNotFoundError:
+        pass
+
+
 def set_autostart(enabled: bool, command: str | None = None, reg_path=RUN_KEY,
                   value_name=VALUE_NAME, *, registry=None) -> dict:
     reg = winreg if registry is None else registry
@@ -58,12 +67,13 @@ def set_autostart(enabled: bool, command: str | None = None, reg_path=RUN_KEY,
         with reg.CreateKeyEx(reg.HKEY_CURRENT_USER, reg_path, 0, reg.KEY_SET_VALUE) as key:
             reg.SetValueEx(key, value_name, 0, reg.REG_SZ, command)
     else:
-        try:
-            with reg.OpenKey(reg.HKEY_CURRENT_USER, reg_path, 0, reg.KEY_SET_VALUE) as key:
-                reg.DeleteValue(key, value_name)
-        except FileNotFoundError:
-            pass
-    return get_autostart_status(reg_path, value_name, registry=reg)
+        _delete_run_value(reg, reg_path, value_name)
+    status = get_autostart_status(reg_path, value_name, registry=reg)
+    if reg_path == RUN_KEY and value_name == VALUE_NAME:
+        if enabled and status["command"] != command:
+            raise OSError("Startup Run value verification failed")
+        _delete_run_value(reg, reg_path, LEGACY_VALUE_NAME)
+    return status
 
 
 class LogonTask:
@@ -89,20 +99,26 @@ class LogonTask:
 
     @property
     def name(self):
+        return self._task_name(VALUE_NAME)
+
+    def _task_name(self, prefix):
         if self._sid is None:
             output = self._invoke("whoami.exe", "/user", "/fo", "csv", "/nh").stdout
             match = re.search(rb'"(S-1-\d+(?:-\d+)+)"\s*$', output)
             if not match:
                 raise OSError("Cannot identify current user SID")
             self._sid = match[1].decode("ascii")
-        return f"{VALUE_NAME}-{self._sid}"
+        return f"{prefix}-{self._sid}"
+
+    def _listed(self, name):
+        tasks = self._invoke("schtasks.exe", "/Query", "/FO", "CSV", "/NH").stdout
+        return (f'"\\{name}"').encode() in tasks
 
     def query(self):
         result = self._invoke("schtasks.exe", "/Query", "/TN", self.name, "/XML", check=False)
         if result.returncode:
             # Don't treat access denied / an unavailable scheduler as successful removal.
-            tasks = self._invoke("schtasks.exe", "/Query", "/FO", "CSV", "/NH").stdout
-            if (f'"\\{self.name}"').encode() in tasks:
+            if self._listed(self.name):
                 raise OSError("Cannot read startup task")
             return {"enabled": False, "command": ""}
         data = result.stdout
@@ -147,10 +163,16 @@ class LogonTask:
             path.write_text(xml, encoding="utf-16")
             self._invoke("schtasks.exe", "/Create", "/TN", name, "/XML", str(path), "/F")
 
-    def remove(self):
-        result = self._invoke("schtasks.exe", "/Delete", "/TN", self.name, "/F", check=False)
-        if result.returncode and self.query()["command"]:
+    def _remove(self, name):
+        result = self._invoke("schtasks.exe", "/Delete", "/TN", name, "/F", check=False)
+        if result.returncode and self._listed(name):
             raise OSError("Cannot remove startup task")
+
+    def remove(self):
+        self._remove(self.name)
+
+    def remove_legacy(self):
+        self._remove(self._task_name(LEGACY_VALUE_NAME))
 
 
 class ConfiguredAutostart:
@@ -179,15 +201,20 @@ class ConfiguredAutostart:
             return self._cached.copy()
 
     def set_autostart(self, enabled: bool) -> dict:
-        if self._task is None:
-            return set_autostart(enabled, command=self.command, **self._registry)
         with self._lock:
+            if self._task is None:
+                status = set_autostart(enabled, command=self.command, **self._registry)
+                if sys.platform == "win32" and not self._registry:
+                    LogonTask().remove_legacy()
+                return status
             if enabled:
                 self._task.register(self.command)
             else:
                 self._task.remove()
             self._cached = self._task.query()
-            if self._cached["enabled"] != enabled:
+            if (self._cached["enabled"] != enabled
+                    or enabled and self._cached["command"] != self.command):
                 raise OSError("Startup task verification failed")
             set_autostart(False, **self._registry)
+            self._task.remove_legacy()
             return self._cached.copy()

@@ -1,4 +1,4 @@
-# MaimaiCabDock v4 — 8-Button Cabinet Ring Key Input (`q w e d c x z a`) & Aligned DX UI Contract
+# Maimai-Win-Launcher v4 — 8-Button Cabinet Ring Key Input (`q w e d c x z a`) & Aligned DX UI Contract
 
 Extends v3 cleanly (100% backward-compatible with all 70 existing tests and endpoints).
 

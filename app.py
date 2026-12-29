@@ -30,15 +30,15 @@ from backend.window_guard import WindowGuardService
 
 BASE_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 HOST = "127.0.0.1"
-TASKBAR_TITLE = "MaimaiCabDock Taskbar"
-DESKTOP_TITLE = "MaimaiCabDock Desktop"
+TASKBAR_TITLE = "Maimai-Win-Launcher Taskbar"
+DESKTOP_TITLE = "Maimai-Win-Launcher Desktop"
 log = logging.getLogger(__name__)
 
 
 class SingleInstanceLock:
     """Keep the session-local mutex alive until launcher cleanup finishes."""
 
-    def __init__(self, name=r"Local\MaimaiCabDock_SingleInstance"):
+    def __init__(self, name=r"Local\MaimaiWinLauncher_SingleInstance"):
         self.name = name
         self._handle = None
 
@@ -274,7 +274,7 @@ class DesktopBridge:
             rect = self._panel_rect(zones)
             if self.panel is None:
                 self.panel = self.webview.create_window(
-                    title="MaimaiCabDock Panel", url=self.url + "/panel", frameless=True,
+                    title="Maimai-Win-Launcher Panel", url=self.url + "/panel", frameless=True,
                     on_top=True, easy_drag=False, resizable=False, shadow=True,
                     background_color="#f8fafc", min_size=(1, 1), **rect)
                 self._track_popup(self.panel, "panel", self.service.close_panel)
@@ -322,7 +322,7 @@ class DesktopBridge:
                 self.calibration.show()
                 return
             self.calibration = self.webview.create_window(
-                title="MaimaiCabDock Calibration", url=self.url + "/calibration",
+                title="Maimai-Win-Launcher Calibration", url=self.url + "/calibration",
                 frameless=True, on_top=True, easy_drag=False, resizable=False, shadow=False,
                 x=mon["left"], y=mon["top"], width=mon["width"], height=mon["height"])
             self._track_popup(self.calibration, "calibration", self.service.close_calibration)
@@ -393,7 +393,7 @@ class DesktopBridge:
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="MaimaiCabDock")
+    parser = argparse.ArgumentParser(description="Maimai-Win-Launcher")
     parser.add_argument("--port", type=int, default=18920,
                         help="Preferred localhost port (default: 18920; 0: automatic)")
     parser.add_argument("--config", type=Path, default=BASE_DIR / "config.json",
@@ -407,7 +407,7 @@ def main(argv=None):
     lock = nullcontext(True) if args.allow_multiple else SingleInstanceLock()
     with lock as acquired:
         if not acquired:
-            log.warning("MaimaiCabDock is already running in this session; exiting.")
+            log.warning("Maimai-Win-Launcher is already running in this session; exiting.")
             return 0
         return _run(args)
 
@@ -417,7 +417,7 @@ def _run(args):
     if getattr(sys, "frozen", False):
         # A windowed PyInstaller process normally has no stderr.
         try:
-            handler = RotatingFileHandler(config_path.with_name("MaimaiCabDock.log"),
+            handler = RotatingFileHandler(config_path.with_name("Maimai-Win-Launcher.log"),
                                           maxBytes=512 * 1024, backupCount=1, encoding="utf-8")
             handler.setFormatter(logging.Formatter(
                 "%(asctime)s pid=%(process)d %(name)s %(levelname)s %(message)s"))

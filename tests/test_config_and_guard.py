@@ -42,6 +42,10 @@ from backend.window_guard import WindowGuardService
 
 
 class StartupTaskTests(unittest.TestCase):
+    def test_launcher_whitelist(self):
+        self.assertTrue({"Maimai-Win-Launcher.exe", "MaimaiCabDock.exe"}.issubset(
+            DEFAULT_CONFIG["whitelist_processes"]))
+
     def test_packaged_task_scope_xml_and_cleanup(self):
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
         exe, config = root / "Cab & Dock.exe", root / "自定义 & 1.json"
@@ -54,8 +58,11 @@ class StartupTaskTests(unittest.TestCase):
             if argv[1] == "/user":
                 return SimpleNamespace(returncode=0, stdout=f'"user","{sid}"\r\n'.encode())
             self.assertEqual(argv[0], str(root / "schtasks.exe"))
+            if argv[1] == "/Delete" and argv[3] == "MaimaiCabDock-" + sid:
+                saved["legacy_deletes"] = saved.get("legacy_deletes", 0) + 1
+                return SimpleNamespace(returncode=int(saved["legacy_deletes"] > 1), stdout=b"")
             if "/TN" in argv:
-                self.assertEqual(argv[3], "MaimaiCabDock-" + sid)
+                self.assertEqual(argv[3], "Maimai-Win-Launcher-" + sid)
             if argv[1] == "/Create":
                 saved["path"] = Path(argv[argv.index("/XML") + 1])
                 saved["xml"] = saved["path"].read_bytes()
@@ -74,6 +81,7 @@ class StartupTaskTests(unittest.TestCase):
             self.assertEqual(state, {"enabled": True, "command": f'"{exe}" --config "{config}"'})
             self.assertEqual(ops.snapshot(), state)
             registry.assert_called_once_with(False)
+            self.assertEqual(saved["legacy_deletes"], 1)
             self.assertFalse(saved["path"].exists())
             xml = saved["xml"].decode("utf-16")
             self.assertEqual(xml.count(f"<UserId>{sid}</UserId>"), 2)
@@ -81,6 +89,7 @@ class StartupTaskTests(unittest.TestCase):
                 self.assertIn(field, xml)
             self.assertFalse(ops.set_autostart(False)["enabled"])
             self.assertEqual(registry.call_count, 2)
+            self.assertEqual(saved["legacy_deletes"], 2)
 
     def test_task_failure_keeps_run_value(self):
         adapter = Mock()
@@ -90,6 +99,7 @@ class StartupTaskTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 ops.set_autostart(True)
             registry.assert_not_called()
+            adapter.remove_legacy.assert_not_called()
 
 
 class LaunchProgramTests(unittest.TestCase):
@@ -228,6 +238,7 @@ class DesktopScanTests(unittest.TestCase):
             user.mkdir()
             public.mkdir()
             for name in ("Game.LNK", "MaimaiCabDock.exe", "My MAIMAICABDOCK link.lnk",
+                         "Maimai-Win-Launcher.exe", "My MAIMAIWINLAUNCHER link.lnk",
                          "desktop.ini", ".hidden.cmd", "Notes.txt", "Web.url"):
                 (user / name).touch()
             (user / "folder.exe").mkdir()
@@ -480,12 +491,24 @@ class ConfigTests(unittest.TestCase):
         self.assertFalse(autostart.get_autostart_status(registry=registry)["enabled"])
         self.assertEqual(autostart.set_autostart(True, "test command", registry=registry),
                          {"enabled": True, "command": "test command"})
-        registry.SetValueEx.assert_called_once_with(key, autostart.VALUE_NAME, 0,
+        registry.SetValueEx.assert_called_once_with(key, "Maimai-Win-Launcher", 0,
                                                    registry.REG_SZ, "test command")
+        registry.DeleteValue.assert_called_once_with(key, "MaimaiCabDock")
+        registry.DeleteValue.reset_mock()
+        registry.DeleteValue.side_effect = FileNotFoundError
         self.assertFalse(autostart.set_autostart(False, registry=registry)["enabled"])
-        registry.DeleteValue.assert_called_once_with(key, autostart.VALUE_NAME)
+        self.assertEqual(registry.DeleteValue.call_args_list, [
+            call(key, "Maimai-Win-Launcher"), call(key, "MaimaiCabDock")])
         with self.assertRaises(ValueError):
             autostart.set_autostart(True, " ", registry=registry)
+
+    def test_unverified_run_value_preserves_legacy_startup(self):
+        registry = Mock()
+        registry.OpenKey.return_value = registry.CreateKeyEx.return_value = nullcontext(object())
+        registry.QueryValueEx.side_effect = FileNotFoundError
+        with self.assertRaises(OSError):
+            autostart.set_autostart(True, "test command", registry=registry)
+        registry.DeleteValue.assert_not_called()
 
     def test_cabinet_binding_validation(self):
         for bad in ({"enabled": 1}, {"bindings": []}, {"bindings": {" ": "left"}},
@@ -1195,6 +1218,8 @@ class GuardTests(unittest.TestCase):
         self.guard.update_config({"desktop_apps": [{"id": "old", "name": "Old", "path": "0.lnk"}]})
         self.ops.scan_windows_desktop_shortcuts.return_value = [
             dict(name="My MaimaiCabDock", path="dock.lnk"),
+            dict(name="My MaimaiWinLauncher", path="launcher.lnk"),
+            dict(name="Launcher", path="MAIMAI-WIN-LAUNCHER.exe"),
             dict(name="Dock", path="MAIMAICABDOCK.exe"),
             dict(name="0", path="0.lnk"), dict(name="duplicate", path=" 0.LNK "),
         ] + [dict(name=str(i), path=f"{i}.lnk") for i in range(1, 20)]

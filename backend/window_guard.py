@@ -1,4 +1,4 @@
-"""Cabinet window management. All desktop effects go through injected adapters."""
+"""Maimai-Win-Launcher window management. Desktop effects go through injected adapters."""
 
 import json
 import logging
@@ -1260,7 +1260,7 @@ class WindowGuardService:
                            for s in (name, path)):
                     continue
                 name, path = name.strip(), path.strip()
-                if "maimaicabdock" in name.lower() or "maimaicabdock" in path.lower():
+                if native.is_launcher_shortcut(name) or native.is_launcher_shortcut(path):
                     continue
                 normalized = os.path.normcase(os.path.normpath(path))
                 if normalized in seen:

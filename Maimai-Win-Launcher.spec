@@ -1,4 +1,4 @@
-# Build with: python -m PyInstaller --clean --distpath dist/MaimaiCabDock MaimaiCabDock.spec
+# Build with: python -m PyInstaller --clean --distpath dist/Maimai-Win-Launcher Maimai-Win-Launcher.spec
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 
 
@@ -23,7 +23,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name="MaimaiCabDock",
+    name="Maimai-Win-Launcher",
     console=False,
     uac_admin=True,
     upx=False,

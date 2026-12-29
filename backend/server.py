@@ -1,4 +1,4 @@
-"""Loopback API for the desktop service. The launcher owns its lifecycle."""
+"""Loopback API for Maimai-Win-Launcher. The launcher owns its lifecycle."""
 
 import asyncio
 from collections import deque
@@ -133,7 +133,7 @@ class _Mailbox:
 
 
 def create_app(service: WindowGuardService, frontend_dir: Path | None = None) -> FastAPI:
-    app = FastAPI(title="MaimaiCabDock")
+    app = FastAPI(title="Maimai-Win-Launcher")
     root = Path(frontend_dir) if frontend_dir is not None else Path(__file__).resolve().parents[1] / "frontend"
 
     @app.middleware("http")

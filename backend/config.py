@@ -1,4 +1,4 @@
-"""Thread-safe JSON configuration for MaimaiCabDock."""
+"""Thread-safe JSON configuration for Maimai-Win-Launcher."""
 
 import json
 import os
@@ -29,7 +29,7 @@ DEFAULT_CONFIG = {
     "auto_play_mode_on_sinmai": True,
     "game_processes": ["Sinmai.exe", "amdaemon.exe"],
     "whitelist_processes": [
-        "Sinmai.exe", "amdaemon.exe", "MaimaiCabDock.exe", "TextInputHost.exe",
+        "Sinmai.exe", "amdaemon.exe", "Maimai-Win-Launcher.exe", "MaimaiCabDock.exe", "TextInputHost.exe",
         "SearchHost.exe", "ShellExperienceHost.exe", "StartMenuExperienceHost.exe",
     ],
     "sinmai": {"exe_path": "", "args": "", "working_dir": ""},

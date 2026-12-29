@@ -430,7 +430,7 @@
     const redTxt = $("obRedText");
 
     if (step === 0) {
-      title.textContent = "欢迎使用 MaimaiCabDock";
+      title.textContent = "欢迎使用 Maimai-Win-Launcher";
       desc.textContent = "外圈 1~8 号实体键与内圈 A1~A8 触摸分区完全同步，全程无需鼠标即可操作。";
       body.innerHTML = `
         <div class="ob-tips-grid">

@@ -1,1 +1,1 @@
-"""MaimaiCabDock backend."""
+"""Maimai-Win-Launcher backend."""
