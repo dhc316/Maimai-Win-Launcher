@@ -6,7 +6,7 @@
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=flat-square&logo=windows)](https://github.com/dhc316/Maimai-Win-Launcher)
 [![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
-[![Hardware](https://img.shields.io/badge/Hardware-HDX%20%2F%20mai__pico%2034区触屏%20%2B%208外键-FF5E9C?style=flat-square)](#触屏与外键操作一览)
+[![Hardware](https://img.shields.io/badge/Hardware-34区串口触屏%20%2B%208外键%20(HDX已实测)-FF5E9C?style=flat-square)](#触屏与外键操作一览)
 [![License](https://img.shields.io/badge/License-MIT--NC-20A88A?style=flat-square)](LICENSE)
 
 </div>
@@ -40,7 +40,7 @@
 ## 核心卖点与功能亮点
 
 ### 1. 彻底告别键鼠：8 外键 + 34 区串口触屏全接管
-- **原生适配 HDX / `mai_pico` 串口触控**：默认读取 `COM3`（9600 bps，支持面板内扫描并热切换端口），自动完成握手、5-bit 抗噪帧校验、断流重连与视觉波纹反馈。
+- **标准舞萌 34 区串口触控协议**：默认读取 `COM3`（9600 bps，支持面板内扫描并热切换端口），自动完成握手、5-bit 抗噪帧校验、断流重连与视觉波纹反馈。**理论上兼容大多数遵循标准串口协议的舞萌手台（目前仅在 HDX 手台完成实机测试，其他手台如遇兼容问题欢迎提 [Issue](https://github.com/dhc316/Maimai-Win-Launcher/issues) 反馈）**。
 - **8 个实体外键与内圈 `A1~A8` 触控区完全同步**：无论是拍外圈实体键，还是直接摸对应位置的内圈屏幕，都能完成导航、确认、返回、打开/关闭软件与系统菜单操作。
 - **游戏前强制安全释放串口**：无论从游戏库、主页软件还是快捷方式启动已登记游戏，都会先发送 `HALT` 并同步等待句柄彻底关闭 + USB 稳定期完成后才拉起游戏，杜绝游戏抢不到 COM 口的问题。
 - **底层低级键盘钩子防误打字**：拦截 `q w e d c x z a` 防止在记事本/终端里误输入字母；检测到你在打字其他常规字符时自动避让 5 秒，进入游戏或打开面板时自动让出控制权。
@@ -156,7 +156,7 @@ Maimai-Win-Launcher/
 ├── app.py                  # 主入口：单实例锁、本地回环服务、多窗口 WebView2 调度与标定层
 ├── backend/
 │   ├── window_guard.py     # 核心守护：工作区锁定、窗口防遮挡、游玩模式联动、串口交接编排
-│   ├── touch_serial.py     # HDX / mai_pico 34 区串口触屏协议解析、抗噪与安全释放
+│   ├── touch_serial.py     # 标准舞萌 34 区串口触屏协议解析、抗噪与安全释放
 │   ├── cabinet_keys.py     # WH_KEYBOARD_LL 低级键盘钩子吞键、防误打字避让与配对状态机
 │   ├── cabinet_io.py       # 机台摇杆 / IO 按键轮询支持
 │   ├── win32_ops.py        # Win32 窗口控制、任务栏显隐、桌面快捷方式扫描与安全启动
@@ -174,6 +174,14 @@ Maimai-Win-Launcher/
 ├── docs/images/            # README 展示截图
 └── MaimaiCabDock.spec      # PyInstaller 单文件管理员版打包配置
 ```
+
+---
+
+## 反馈与支持
+
+- **手台兼容说明**：本启动器基于标准舞萌 34 区串口触控协议与 8 外键键盘映射，理论上大概率兼容大多数主流舞萌手台，但**目前仅在 HDX 手台完成实机验证**。
+- 如果你在其他手台或系统环境下遇到 Bug、按键/触屏兼容问题，或者有想要的新功能，**非常欢迎提交 [Issue](https://github.com/dhc316/Maimai-Win-Launcher/issues) 或 PR**！
+- 如果这个项目让你的舞萌手台体验更顺手，**欢迎顺手点一个 Star ⭐ 支持一下！**
 
 ---
 
