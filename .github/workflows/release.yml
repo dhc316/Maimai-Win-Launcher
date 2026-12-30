@@ -35,7 +35,7 @@ jobs:
       - name: Install dependencies & PyInstaller
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller
+          pip install -r requirements.txt pyinstaller httpx httpx2
 
       - name: Run Python & Frontend regression tests
         shell: pwsh

@@ -619,7 +619,13 @@ def local_asset_path(raw: str) -> Path | None:
             or ".." in path.parts or any(part.endswith((" ", ".")) for part in path.parts)):
         return None
     absolute = path.absolute()
-    if absolute.resolve(strict=True) != absolute:
+    resolved = absolute.resolve(strict=True)
+    if resolved.drive.startswith("\\"):
+        return None
+    if any(p.is_symlink() or (hasattr(p, "is_junction") and p.is_junction())
+           for p in (absolute, *absolute.parents)):
+        return None
+    if resolved != absolute and not os.path.samefile(absolute, resolved):
         return None
     return absolute
 
