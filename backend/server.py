@@ -14,7 +14,6 @@ from fastapi import BackgroundTasks, Body, FastAPI, HTTPException, WebSocket, We
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from starlette.concurrency import run_in_threadpool
 from PIL import Image
 
 from .window_guard import DEFAULT_CIRCLE, LaunchConflictError, WindowGuardService
@@ -486,7 +485,7 @@ def create_app(service: WindowGuardService, frontend_dir: Path | None = None, *,
                     # A close can race this write. Do not mask state_update errors.
                     raise WebSocketDisconnect(code=1006) from exc
 
-            last = await run_in_threadpool(service.state_update)
+            last = await asyncio.to_thread(service.state_update)
             await send(last)
             refresh_at = loop.time() + 1.0
             while True:
@@ -501,7 +500,7 @@ def create_app(service: WindowGuardService, frontend_dir: Path | None = None, *,
                     await send(edge)
                 if event is None and loop.time() < refresh_at:
                     continue
-                current = await run_in_threadpool(service.state_update)
+                current = await asyncio.to_thread(service.state_update)
                 refresh_at = loop.time() + 1.0
                 # Plain invalidations can coalesce to the same cached state.
                 # Toasts are events even when their accompanying state is equal.
