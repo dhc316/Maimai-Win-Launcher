@@ -16,14 +16,16 @@ import psutil
 from . import autostart as startup_ops, geometry, icon_extract, touch_serial, win32_ops as native
 from .config import ConfigManager, executable_name
 from .geometry import Rect
-from .hid_input import CabinetHIDService
+from .hid_input import CabinetHIDService, RING_KEYS
+from .led_output import CabinetLEDService
+from .updater import APP_VERSION
 from .winusb_input import CabinetWinUsbService
 
 log = logging.getLogger(__name__)
 DEFAULT_CIRCLE = "circle_4_3"
 CIRCLE_TARGETS = (DEFAULT_CIRCLE, "circle_square", "circle_wide")
 TARGETS = ("top", *CIRCLE_TARGETS)
-PANEL_TABS = ("start", "windows", "appearance", "settings")
+PANEL_TABS = ("start", "windows", "appearance", "settings", "hwtest")
 WALLPAPER_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 ICON_EXTENSIONS = WALLPAPER_EXTENSIONS | {".ico", ".svg"}
 
@@ -65,7 +67,7 @@ class WindowGuardService:
     def __init__(self, config_manager: ConfigManager, win32_ops=native,
                  autostart=startup_ops, hotkey_manager=None, *,
                  cabinet_key_listener=None, cabinet_io_listener=None, touch_listener=None, hid_service=None,
-                 winusb_service=None,
+                 winusb_service=None, led_service=None,
                  on_hud_expand=None, on_hud_visibility=None, on_hud_geometry_change=None,
                  on_desktop_visibility=None, on_panel_open=None, on_panel_close=None,
                  on_keep_desktop_bottom=None,
@@ -124,6 +126,8 @@ class WindowGuardService:
         self.winusb_service = winusb_service if winusb_service is not None else CabinetWinUsbService()
         if winusb_service is None:
             self.winusb_service.reload(self._channel_config("winusb", self.config["hid_input"]))
+        self.led_service = led_service if led_service is not None else CabinetLEDService(
+            self.hid_service, self.winusb_service, config=self.config["led_output"])
         self.mode = self.config["mode"]
         self._previous_mode = None
         self.sinmai_running = False
@@ -139,6 +143,7 @@ class WindowGuardService:
         self.hud_expanded = self.calibration_open = False
         self.hud_visible = self._mode_visibility()
         self.panel_open = False
+        self.hardware_test_active = False
         self.panel_tab = "start"
         self.desktop_visible = self.mode != "play"
         self.native_taskbar_hidden = False
@@ -221,18 +226,20 @@ class WindowGuardService:
         config = self.config["hid_input"]
         return self._can_hold_inputs() and config["enabled"] and any(config["profiles"].values())
 
-    def _hid_button(self, key, action):
+    def _hid_button(self, key, action, source="sega_io4"):
         with self._lock:
             if (self._reloading_usb or not self._should_hold_hid() or not self.should_capture_cabinet_keys()
                     or not self.config["cabinet_buttons"]["io_hid_enabled"]):
                 return
-        self.emit_cabinet_button(key, action)
+        self.emit_cabinet_button(key, action, source)
 
-    def _hid_touch(self, pressed, active):
+    def _hid_touch(self, pressed, active, source="maimoller"):
         with self._lock:
             if self._reloading_usb or not self._should_hold_hid() or self.calibration_open:
                 return
-        self.emit_touch_event(dict(type="touch_event", pressed=pressed, active=active))
+            if not pressed and not (self.panel_open and self.hardware_test_active):
+                return  # Preserve the legacy USB press-only stream outside diagnostics.
+        self.emit_touch_event(dict(type="touch_event", pressed=pressed, active=active, source=source))
 
     def should_emit_touch(self) -> bool:
         with self._lock:
@@ -242,14 +249,19 @@ class WindowGuardService:
         with self._lock:
             if not self._can_hold_inputs() or self.calibration_open:
                 return
-            if self.panel_open:
+            source = event.setdefault("source", "serial")
+            if self.panel_open and self.hardware_test_active:
+                event = dict(type="hw_test_event", kind="touch", source=source, ts=time.time(),
+                             pressed=list(event.get("pressed") or ()),
+                             active=list(event.get("active", event.get("zones")) or ()))
+            elif self.panel_open:
                 pressed = list(event.get("pressed") or ())
                 if any(zone in ("D2", "E2", "A8", "A5") for zone in pressed):
                     self.close_panel()
                     return
                 event = {"type": "panel_touch", "pressed": pressed,
                          "zones": list(event.get("zones", event.get("active")) or ()),
-                         "ts": event.get("ts", time.time())}
+                         "source": source, "ts": event.get("ts", time.time())}
         self._broadcast(event)
 
     @contextmanager
@@ -274,6 +286,10 @@ class WindowGuardService:
                         bindings = self.config["cabinet_buttons"]["bindings"]
                         hold = self._should_hold_touch_port()
                         hold_hid = self._should_hold_hid()
+                        led = self.config["led_output"]
+                        hold_led = self._can_hold_inputs() and led["enabled"]
+                        if not self._can_hold_inputs():
+                            self.hardware_test_active = False
                         if self._emergency_yield:
                             reason = "emergency_recover"
                         elif self.fullscreen_yielding:
@@ -285,7 +301,12 @@ class WindowGuardService:
                         elif self.mode == "play":
                             reason = "play_mode"
                     try:
-                        self._release_touch(reason or "inactive", serial=not hold, hid=not hold_hid)
+                        led_changed = led != old["led_output"]
+                        self._release_touch(reason or ("config_change" if changed or led_changed else "inactive"),
+                                            serial=not hold, hid=not hold_hid,
+                                            led=not hold_led or changed or led_changed)
+                        if led_changed:
+                            self.led_service.reload(led)
                         if self.touch_listener and sensor != old["touch_sensor"]:
                             self.touch_listener.reload(sensor)
                         for name, service in self._usb_services():
@@ -302,6 +323,11 @@ class WindowGuardService:
                         if hold and "serial" in self._input_releases and not self._stop.is_set():
                             self.touch_listener.resume()
                             self._mark_release("serial", "")
+                        if hold_led and "led" in self._input_releases and not self._stop.is_set():
+                            if self.led_service.resume() is not False:
+                                self._mark_release("led", "")
+                            else:
+                                self._mark_release("led", None, ("resume", "LED resume failed"))
                     finally:
                         with self._lock:
                             self._reloading_usb = False
@@ -319,10 +345,11 @@ class WindowGuardService:
             else:
                 self._input_failures.pop(name, None)
 
-    def _release_touch(self, reason, *, required=False, serial=True, hid=True):
+    def _release_touch(self, reason, *, required=False, serial=True, hid=True, led=True):
         # Never short-circuit the other device's cleanup, even on an exception.
         failures = []
         for name, listener, label in (
+            ("led", self.led_service if led else None, "LED"),
             ("serial", self.touch_listener if serial else None, "触摸串口"),
             ("hid", self.hid_service if hid else None, "HID"),
             ("winusb", self.winusb_service if hid else None, "WinUSB"),
@@ -335,7 +362,7 @@ class WindowGuardService:
                 options = {}
                 # Leave at least 300 ms for cancellation even at the top of
                 # the configurable 0..2000 ms USB settle range.
-                if name != "serial" and self.config["hid_input"]["release_settle_ms"] > 1200:
+                if name in ("hid", "winusb") and self.config["hid_input"]["release_settle_ms"] > 1200:
                     options["timeout"] = 1.5 + self.config["hid_input"]["release_settle_ms"] / 1000
                 if listener.release_sync(reason=reason, **options) is True:
                     self._mark_release(name, reason)
@@ -388,13 +415,36 @@ class WindowGuardService:
                     and bool(self.config["cabinet_buttons"].get("io_hid_enabled", True))
                     and self.should_capture_cabinet_keys())
 
-    def emit_cabinet_button(self, key: str, action: str):
+    def _winmm_button(self, key, action):
+        self.emit_cabinet_button(key, action, "winmm")
+
+    def emit_cabinet_button(self, key: str, action: str, source="keyboard"):
         with self._lock:
             if not self._can_hold_inputs() or self.calibration_open:
                 return
-            kind = "panel_button" if self.panel_open else "cabinet_button"
-        self._broadcast({"type": kind, "key": key, "action": action,
-                         "ts": time.time()})
+            button = RING_KEYS.index(key) + 1 if key in RING_KEYS else 0
+            if button:
+                self.led_service.flash_button(button)
+            event = dict(type="panel_button" if self.panel_open else "cabinet_button",
+                         key=key, action=action, source=source, ts=time.time())
+            if self.panel_open and self.hardware_test_active:
+                event.update(type="hw_test_event", kind="button", button=button)
+        self._broadcast(event)
+
+    def set_hardware_test_mode(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError("enabled must be boolean")
+        with self._lock:
+            self.hardware_test_active = enabled and self.panel_open and self._can_hold_inputs()
+            self._notify()
+            return self.get_status()
+
+    def test_led(self, effect):
+        with self._lock:
+            if not self._can_hold_inputs():
+                raise ValueError("Cabinet hardware is released")
+            self.led_service.test(effect)
+            return {"ok": True}
 
     def _broadcast(self, event):
         with self._listeners_lock:
@@ -454,7 +504,7 @@ class WindowGuardService:
                 if self.cabinet_io_listener:
                     self.cabinet_io_listener.start(buttons["bindings"],
                                                    self.should_capture_cabinet_io,
-                                                   self.emit_cabinet_button,
+                                                   self._winmm_button,
                                                    enabled=bool(buttons.get("io_hid_enabled", True)))
                 sensor = self.config["touch_sensor"]
                 hold = self._should_hold_touch_port()
@@ -464,20 +514,23 @@ class WindowGuardService:
             for name, service in self._usb_services():
                 channel = self._channel_config(name, self.config["hid_input"])
                 service.start(channel, buttons["bindings"], self._hid_button, self._hid_touch,
-                              paused=not hold_hid or not channel["enabled"])
+                              paused=not hold_hid or not channel["enabled"], with_source=True)
+            self.led_service.start(self.config["led_output"], paused=not self._can_hold_inputs())
             if not hold_hid:
-                self._release_touch("startup_yield", serial=False)
+                self._release_touch("startup_yield", serial=False, led=False)
             if self.touch_listener:
                 if not hold:
-                    self._release_touch("startup_yield", hid=False)
+                    self._release_touch("startup_yield", hid=False, led=False)
                 # start() clears _released. Never give its new worker an
                 # enabled config until the release latch is back in place.
                 self.touch_listener.start(sensor if hold else dict(sensor, enabled=False),
                                           self.should_emit_touch, self.emit_touch_event)
                 if not hold:
                     self._mark_release("serial", "")
-                    self._release_touch("startup_yield", hid=False)
+                    self._release_touch("startup_yield", hid=False, led=False)
                     self.touch_listener.reload(sensor)
+            if not self._can_hold_inputs():
+                self._mark_release("led", "startup_yield")
             self._thread.start()
 
     def stop(self):
@@ -501,6 +554,7 @@ class WindowGuardService:
                 if self.cabinet_io_listener:
                     cleanup.callback(self.cabinet_io_listener.stop)
                 cleanup.enter_context(self._lock)
+                self.hardware_test_active = False
                 if self.hotkeys:
                     cleanup.callback(self.hotkeys.stop)
                 if self._taskbar_restore_pending:
@@ -978,7 +1032,8 @@ class WindowGuardService:
         touch = self.touch_listener.get_status() if self.touch_listener else dict(
             enabled=sensor["enabled"], port=sensor["port"], baudrate=sensor["baudrate"],
             connected=False, released=True, release_reason="", last_error="", active_zones=[])
-        return dict(mode=self.mode, sinmai_running=self.sinmai_running,
+        return dict(mode=self.mode, sinmai_running=self.sinmai_running, version=APP_VERSION,
+                    hardware_test_active=self.hardware_test_active, led_output=self.led_service.get_status(),
                     touch_sensor=touch, hid_input=self._input_status(touch),
                     game_running=self.game_running, active_game_names=self.active_game_names.copy(),
                     sinmai_pids=self.sinmai_pids.copy(),
@@ -1177,6 +1232,7 @@ class WindowGuardService:
         with self._touch_lock:
             with self._lock:
                 self._emergency_yield = True
+                self.hardware_test_active = False
             self._release_touch("emergency_recover")
             return self._recover_desktop()
 
@@ -1230,6 +1286,7 @@ class WindowGuardService:
         # The caller holds _touch_lock until launch has been registered.
         with self._lock:
             self._handing_off = True
+            self.hardware_test_active = False
         try:
             self._release_touch("game_launch", required=True)
             yield
@@ -1518,6 +1575,7 @@ class WindowGuardService:
             return {"ok": True, "panel_open": True, "panel_tab": tab}
 
     def _close_panel(self):
+        self.hardware_test_active = False
         if self.on_panel_close:
             self.on_panel_close()
         if self.panel_open:

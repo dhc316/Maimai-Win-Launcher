@@ -43,6 +43,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.app.title, "Maimai-Win-Launcher")
         status = self.client.get("/api/status").json()
         self.assertEqual(set(status), {
+            "version", "hardware_test_active", "led_output",
             "game_running", "active_game_names",
             "mode", "sinmai_running", "sinmai_pids", "auto_guard_enabled", "work_area_locked",
             "hud_expanded", "hud_visible", "fullscreen_yielding", "calibration_open",
@@ -440,6 +441,64 @@ class ApiTests(unittest.TestCase):
         self.post("actions/circle-preset", {"zone": "circle_square", "apply_to_active": True})
         self.ops.set_work_area.assert_not_called()
 
+    def test_hardware_mode_contract_and_fifo(self):
+        self.post("panel/open", {"tab": "hwtest"})
+        for value in (1, 0, None, "true", []):
+            response = self.client.post("/api/hardware-test/mode", json={"enabled": value})
+            self.assertEqual(response.status_code, 400)
+        status = self.post("hardware-test/mode", {"enabled": True})
+        self.assertTrue(status["hardware_test_active"])
+        self.assertEqual(status["version"], "1.3.0")
+        with self.client.websocket_connect("/ws/events") as ws:
+            self.assertEqual(ws.receive_json()["type"], "state_update")
+            self.guard.emit_cabinet_button("q", "top_left")
+            self.guard.emit_touch_event({"pressed": ["A5"], "active": ["A5", "E8"]})
+            self.guard._hid_touch([], [], "pdx_touch")
+            for expected in [
+                dict(kind="button", key="q", button=8, action="top_left", source="keyboard"),
+                dict(kind="touch", pressed=["A5"], active=["A5", "E8"], source="serial"),
+                dict(kind="touch", pressed=[], active=[], source="pdx_touch"),
+            ]:
+                event = ws.receive_json()
+                self.assertIsInstance(event.pop("ts"), float)
+                self.assertEqual(event, dict(type="hw_test_event", **expected))
+        self.assertTrue(self.guard.panel_open)
+        self.assertFalse(self.post("hardware-test/mode", {"enabled": False})["hardware_test_active"])
+        self.guard.emit_touch_event({"pressed": ["A5"]})
+        self.assertFalse(self.guard.panel_open)
+
+    def test_led_api_contract(self):
+        cfg = dict(enabled=True, mode="prism_rainbow", brightness=1, serial_port="COM4",
+                   serial_baudrate=38400)
+        status = self.client.put("/api/config", json={"led_output": cfg}).json()
+        self.assertEqual(status["config"]["led_output"], cfg)
+        self.assertEqual(set(status["led_output"]), {"enabled", "brightness", "mode", "released",
+                                                     "release_reason", "connected_backends", "last_error"})
+        self.assertEqual(status["led_output"]["mode"], "prism_rainbow")
+        self.assertEqual(self.client.post("/api/led/test", json={"effect": "other"}).status_code, 400)
+        self.guard.update_config({"led_output": {"serial_port": ""}})
+        self.guard.start()
+        for effect in ("guide", "rainbow", "flash", "off"):
+            self.assertTrue(self.post("led/test", {"effect": effect})["ok"])
+        self.guard.set_mode("play")
+        self.assertEqual(self.client.post("/api/led/test", json={"effect": "guide"}).status_code, 400)
+
+    def test_update_api_requires_explicit_confirmation_and_quits_after_success(self):
+        updater = Mock()
+        updater.check.return_value = {"current_version": "1.3.0", "has_update": True}
+        updater.apply.return_value = {"ok": True, "restarting": True}
+        with TestClient(create_app(self.service, self.root, updater=updater)) as client:
+            self.assertEqual(client.get("/api/update/check").json(), updater.check.return_value)
+            for body in ({}, {"confirm": 1}, {"confirm": "true"}, {"confirm": False}, {"confirm": None}):
+                self.assertEqual(client.post("/api/update/apply", json=body).status_code, 400)
+            updater.apply.assert_not_called()
+            updater.apply.side_effect = ValueError("SHA256 mismatch")
+            self.assertEqual(client.post("/api/update/apply", json={"confirm": True}).status_code, 400)
+            self.ui.quit.assert_not_called()
+            updater.apply.side_effect = None
+            self.assertTrue(client.post("/api/update/apply", json={"confirm": True}).json()["restarting"])
+            self.ui.quit.assert_called_once()
+
     def test_panel_tabs_events_close_and_play(self):
         events = []
         self.guard.subscribe(lambda event: events.append(self.guard.get_status()))
@@ -571,8 +630,8 @@ class ApiTests(unittest.TestCase):
             for i in range(40):
                 self.guard.emit_cabinet_button(str(i), "confirm")
                 self.guard.emit_touch_event({"type": "touch_event", "pressed": ["A1"], "ts": i})
-                expected.extend([dict(type="panel_button", key=str(i), action="confirm"),
-                                 dict(type="panel_touch", pressed=["A1"], zones=[], ts=i)])
+                expected.extend([dict(type="panel_button", key=str(i), action="confirm", source="keyboard"),
+                                 dict(type="panel_touch", pressed=["A1"], zones=[], ts=i, source="serial")])
             for item in expected:
                 event = ws.receive_json()
                 if event["type"] == "panel_button":
@@ -593,6 +652,7 @@ class ApiTests(unittest.TestCase):
                     self.assertEqual(event["toast"]["message"], "Test")
                 else:
                     self.assertIsInstance(event.pop("ts"), float)
+                    self.assertEqual(event.pop("source"), "keyboard")
                     self.assertEqual(set(event), {"type", "key", "action"})
                     self.assertEqual(event["type"], "cabinet_button")
                     received.append((event["key"], event["action"]))

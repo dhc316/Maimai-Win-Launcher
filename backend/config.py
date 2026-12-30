@@ -67,6 +67,10 @@ DEFAULT_CONFIG = {
         "send_stat_on_open": True,
         "send_halt_on_close": True,
     },
+    "led_output": {
+        "enabled": True, "mode": "prism_guide", "brightness": 0.75,
+        "serial_port": "", "serial_baudrate": 115200,
+    },
     "hid_input": {
         "enabled": True,
         "player": 1,  # 0: both players
@@ -157,6 +161,9 @@ def _validate(config: dict) -> None:
     if isinstance(appearance, dict) and type(appearance.get("wallpaper_opacity")) is int:
         if appearance["wallpaper_opacity"] in (0, 1):
             appearance["wallpaper_opacity"] = float(appearance["wallpaper_opacity"])
+    led = config.get("led_output")
+    if isinstance(led, dict) and type(led.get("brightness")) is int and led["brightness"] in (0, 1):
+        led["brightness"] = float(led["brightness"])
     _check_types(config, DEFAULT_CONFIG)
     for group in ("screen", "top_zone", "bottom_circle", "dock_bar"):
         for key, default in DEFAULT_CONFIG[group].items():
@@ -166,6 +173,19 @@ def _validate(config: dict) -> None:
     if sensor["port"] and not re.fullmatch(r"COM[1-9][0-9]{0,2}", sensor["port"], re.I):
         raise ValueError("Invalid touch_sensor.port")
     sensor["port"] = sensor["port"].upper()
+    if led.keys() != DEFAULT_CONFIG["led_output"].keys():
+        raise ValueError("Unknown led_output entry")
+    if led["mode"] not in ("prism_guide", "prism_rainbow", "off"):
+        raise ValueError("Invalid led_output.mode")
+    if not 0 <= led["brightness"] <= 1:
+        raise ValueError("Invalid led_output.brightness")
+    port = led["serial_port"] = led["serial_port"].upper()
+    if port and not re.fullmatch(r"COM[1-9][0-9]{0,2}", port):
+        raise ValueError("Invalid led_output.serial_port")
+    if port and port == sensor["port"] and led["enabled"] and sensor["enabled"]:
+        raise ValueError("LED and touch require separate COM ports")
+    if not 1200 <= led["serial_baudrate"] <= 4_000_000:
+        raise ValueError("Invalid led_output.serial_baudrate")
     if not 1200 <= sensor["baudrate"] <= 4_000_000:
         raise ValueError("Invalid touch_sensor.baudrate")
     hid = config["hid_input"]

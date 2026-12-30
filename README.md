@@ -37,6 +37,15 @@
 
 ---
 
+## v1.3.0 新特性
+
+- **专属图标**：单文件 Windows 版打包时嵌入 `frontend/assets/app_icon.ico`。
+- **34 区触屏 + 8 外键实时诊断**：打开面板的「硬件测试」页，点击「进入测试模式」查看输入来源、按键及触区状态。测试期间机台输入不会切页或关闭面板；离开测试页、关闭面板、启动游戏或进入游玩模式时退出测试。
+- **外圈 8 键 RGB 联动**：支持 PRiSM 引导色、彩虹流光和熄灯，按键白光反馈持续 180 ms。复用 Maimoller HID、NPro WinUSB 输入句柄；独立串口灯板默认不占端口，需要时选择与触屏不同的串口（如 `COM4`，默认 115200 bps）。[BD15070_4 数据包参考](https://github.com/Sucareto/Mai2Touch/blob/master/Mai2LED/README.md)。
+- **一键检查更新**：从设置页检查 [GitHub Releases](https://github.com/dhc316/Maimai-Win-Launcher/releases/latest)。源码版仅检查；打包版需有同名资产 `Maimai-Win-Launcher.exe`（≤ 200 MiB）及发布说明中的 64 位 SHA256。确认后下载并校验，通过才替换重启。若需回退，退出启动器后用同目录的 `.exe.<随机标识>.bak` 备份恢复原文件。
+
+![硬件测试页：34 区触屏与 8 个外键](docs/images/hardware_test.png)
+
 ## 核心卖点与功能亮点
 
 ### 1. 彻底告别键鼠：全系内屏触控 + 8 外键 + 原生 USB HID / WinUSB 全接管
@@ -48,7 +57,7 @@
   - **PDX 独占电容内屏（新版 + AT32 旧版）**（WinUSB `0x3356:0x3003`）与 **FLTouch 独占电容内屏（飞龙等）**（WinUSB `0x227D:0x0103`，自动识别 Eraser / Compact 布局）：内置 1440×1440 34 区多边形坐标映射与多指追踪。
   > 实机说明：**目前仅在 HDX 手台完成实机测试**；SEGA IO4 / Maimoller (`mmlio`) / ADX / NPro / PDX / FLTouch 均基于公开硬件协议实现并已通过完整模拟协议单元测试，非常欢迎持有对应硬件的玩家实机试用并通过 [Issue](https://github.com/dhc316/Maimai-Win-Launcher/issues) 反馈！
 - **8 个实体外键与内圈 `A1~A8` 触控区完全同步**：无论是拍外圈实体键，还是直接摸对应位置的内圈屏幕，都能完成导航、确认、返回、打开/关闭软件与系统菜单操作。
-- **游戏前强制同步释放串口、HID 与 WinUSB 独占句柄**：无论从游戏库、主页软件还是快捷方式启动已登记游戏，都会先发送 `HALT` / `CancelIoEx` / `WinUsb_AbortPipe` 并确认所有句柄彻底关闭与稳定期完成后才拉起游戏，绝不与游戏或 AquaMai 独占内屏抢设备。
+- **游戏前按顺序交接硬件**：从游戏库、主页软件或快捷方式启动已登记游戏时，先停灯效、熄灯并关闭独立灯板串口，再依次释放触摸串口、HID、WinUSB。任何一路未确认释放都会取消启动。进入游玩模式和紧急恢复也按此顺序释放。
 - **底层低级键盘钩子防误打字**：拦截 `q w e d c x z a` 防止在记事本/终端里误输入字母；检测到你在打字其他常规字符时自动避让 5 秒，进入游戏或打开面板时自动让出控制权。
 
 ### 2. 1:1 还原舞萌传感器排布的渐进式圆屏桌面
@@ -147,7 +156,7 @@ python -m PyInstaller --clean --noconfirm --distpath dist/Maimai-Win-Launcher Ma
 
 | 快捷键 | 功能 |
 | --- | --- |
-| `Ctrl + Alt + K` | **紧急恢复**：立即还原 Windows 原生任务栏、恢复完整桌面工作区并释放触摸串口 |
+| `Ctrl + Alt + K` | **紧急恢复**：还原 Windows 原生任务栏、恢复完整桌面工作区并释放灯光和输入设备 |
 | `Ctrl + Alt + D` | 手动切换「圆屏桌面模式 / 游玩全屏模式」 |
 | `Ctrl + Alt + G` | 一键将所有打开窗口归位到当前圆屏安全区 |
 | `Ctrl + Alt + T` | 将当前活动窗口移动到上屏 12:5 区域 |
@@ -166,6 +175,8 @@ Maimai-Win-Launcher/
 │   ├── touch_serial.py     # 标准舞萌 34 区串口触屏协议解析、抗噪与安全释放
 │   ├── hid_input.py        # 原生 Win32 USB HID 输入（SEGA IO4 / Maimoller mmlio / ADX / NPro）与安全释放
 │   ├── winusb_input.py     # 原生 WinUSB 独占输入（NPro WinUSB / PDX / FLTouch）与安全释放
+│   ├── led_output.py       # 8 键 RGB 灯效、协议编码与灯板交接
+│   ├── updater.py          # 版本比较、GitHub Releases 检查、下载校验与替换重启
 │   ├── touch_mapper.py     # 1440×1440 电容坐标 34 区多边形映射与多指追踪器
 │   ├── cabinet_keys.py     # WH_KEYBOARD_LL 低级键盘钩子吞键、防误打字避让与配对状态机
 │   ├── cabinet_io.py       # 机台摇杆 / IO 按键轮询支持
@@ -180,7 +191,7 @@ Maimai-Win-Launcher/
 │   ├── panel.html / .js    # 触屏/外键友好型系统菜单、软件游戏管理、外观与硬件设置面板
 │   ├── taskbar.html / .js  # 上屏 12:5 顶部任务栏
 │   └── assets/logos/       # 内置舞萌风格矢量 Logo
-├── tests/                  # 285 项隔离单元测试（API、串口、USB HID、WinUSB、34区映射、窗口守护）
+├── tests/                  # 311 项隔离测试（API、串口、USB、触区映射、灯光、更新、窗口守护）
 ├── docs/images/            # README 展示截图
 └── Maimai-Win-Launcher.spec # PyInstaller 单文件管理员版打包配置
 ```

@@ -24,6 +24,7 @@ exe = EXE(
     a.datas,
     [],
     name="Maimai-Win-Launcher",
+    icon="frontend/assets/app_icon.ico",
     console=False,
     uac_admin=True,
     upx=False,

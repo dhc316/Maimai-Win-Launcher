@@ -72,22 +72,23 @@
     .nav-pills {
       flex: 1;
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 8px;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 6px;
     }
 
     .nav-pill {
       height: 52px;
-      padding: 0 10px;
+      padding: 0 6px;
       border-radius: 12px;
       border: 2px solid var(--line-soft);
       background: #f5f8fc;
       color: var(--ink-body);
-      font-size: 16px;
+      font-size: 14.5px;
       font-weight: 900;
       display: inline-flex;
       align-items: center;
       justify-content: center;
+      white-space: nowrap;
       transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
     }
 
@@ -426,6 +427,140 @@
       box-shadow: 0 10px 24px rgba(15, 23, 42, 0.25);
       z-index: 999;
     }
+
+    /* Hardware Tester (34-zone + 8-key + RGB LED live diagnostics) */
+    .hw-layout {
+      display: grid;
+      grid-template-columns: 356px minmax(0, 1fr);
+      gap: 12px;
+      align-items: start;
+    }
+
+    .hw-canvas-box {
+      background: #f4f8ff;
+      border: 2px solid var(--line-soft);
+      border-radius: 14px;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .hw-svg {
+      width: 336px;
+      height: 336px;
+      display: block;
+      user-select: none;
+    }
+
+    .hw-zone {
+      fill: #ffffff;
+      stroke: #b9cde6;
+      stroke-width: 1.8;
+      transition: fill 0.08s ease, stroke 0.08s ease;
+    }
+
+    .hw-zone.seen {
+      fill: #e1f8f0;
+      stroke: #46c8a0;
+    }
+
+    .hw-zone.active {
+      fill: #20c4a8;
+      stroke: #0e8a74;
+      stroke-width: 2.5;
+    }
+
+    .hw-zone-lbl {
+      font-size: 10.5px;
+      font-weight: 900;
+      fill: #4b6182;
+      text-anchor: middle;
+      dominant-baseline: central;
+      pointer-events: none;
+    }
+
+    .hw-zone.active + .hw-zone-lbl {
+      fill: #ffffff;
+    }
+
+    .hw-key {
+      fill: #eef4fc;
+      stroke: #9ab5d8;
+      stroke-width: 2;
+      transition: fill 0.08s ease, stroke 0.08s ease;
+    }
+
+    .hw-key.seen {
+      fill: #e6f2ff;
+      stroke: #3b8ef5;
+    }
+
+    .hw-key.active {
+      fill: #f26c38;
+      stroke: #c44619;
+      stroke-width: 2.8;
+    }
+
+    .hw-key-lbl {
+      font-size: 12px;
+      font-weight: 900;
+      fill: #253858;
+      text-anchor: middle;
+      dominant-baseline: central;
+      pointer-events: none;
+    }
+
+    .hw-key.active + .hw-key-lbl {
+      fill: #ffffff;
+    }
+
+    .hw-log {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 205px;
+      overflow-y: auto;
+      font-family: var(--font-mono);
+      font-size: 12px;
+    }
+
+    .hw-log-row {
+      background: #f5f8fc;
+      border: 1.5px solid var(--line-soft);
+      border-radius: 8px;
+      padding: 6px 8px;
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+      color: var(--ink-body);
+    }
+
+    .hw-src-tag {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 6px;
+      background: #e6f1ff;
+      color: #1665d8;
+      font-weight: 900;
+      font-size: 11px;
+    }
+
+    .led-btn-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .update-box {
+      background: #f5f9ff;
+      border: 1.5px solid #cfe0f5;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 13px;
+      color: var(--ink-body);
+      line-height: 1.55;
+    }
   </style>
 </head>
 <body>
@@ -437,6 +572,7 @@
         <button class="nav-pill" data-tab="windows">窗口管理</button>
         <button class="nav-pill" data-tab="appearance">外观图标</button>
         <button class="nav-pill" data-tab="settings">系统设置</button>
+        <button class="nav-pill" data-tab="hwtest">硬件测试</button>
       </nav>
       <button class="close-circle" id="btnClosePanel" title="关闭面板 (8号键 / 5号键 / 触屏 D2·E2)">✕</button>
     </header>
@@ -755,6 +891,59 @@
 
         <div class="card">
           <div class="card-head">
+            <div>
+              <div class="card-title">外圈 8 键 RGB 灯光联动 (Maimoller / NPro / 串口灯板)</div>
+              <div class="card-sub" id="ledStatusText">PRiSM 彩虹呼吸与按键色标引导 · 启动游戏前自动熄灯并释放</div>
+            </div>
+          </div>
+          <div class="toggle-list">
+            <label class="chk-card"><input type="checkbox" id="setLedEnabled" /><span>启用外圈按键 RGB 灯光联动</span></label>
+            <div class="field">
+              <span>灯效模式</span>
+              <select id="setLedMode">
+                <option value="prism_guide">PRiSM 按键色标引导（推荐）</option>
+                <option value="prism_rainbow">PRiSM 彩虹流光</option>
+                <option value="off">全部熄灯</option>
+              </select>
+            </div>
+            <div class="field">
+              <span>串口灯板端口（可选，留空仅用 HID/WinUSB）</span>
+              <select id="setLedSerialPort">
+                <option value="">不启用独立串口灯板</option>
+              </select>
+            </div>
+            <div class="field">
+              <span>串口灯板波特率</span>
+              <select id="setLedSerialBaud">
+                <option value="115200">115200 (SEGA BD15070 默认)</option>
+                <option value="9600">9600</option>
+                <option value="38400">38400</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row" style="margin-top:8px;">
+            <span style="font-size:13.5px;color:var(--ink-body);font-weight:800;">灯光亮度</span>
+            <input type="range" id="setLedBrightness" min="0.1" max="1.0" step="0.05" value="0.75" style="flex:1;" />
+            <span id="lblLedBrightness" style="font-family:var(--font-mono);font-size:14px;font-weight:800;width:46px;text-align:right;">75%</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">软件版本与检查更新</div>
+              <div class="card-sub" id="appVersionText">当前版本：v1.3.0 · Maimai-Win-Launcher</div>
+            </div>
+            <div class="sys-group">
+              <button class="btn primary" id="btnCheckUpdate">检查更新</button>
+              <button class="btn orange hidden" id="btnApplyUpdate">下载并更新</button>
+            </div>
+          </div>
+          <div id="updateInfoBox" class="update-box hidden"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
             <div class="card-title">全局快捷键</div>
             <button class="btn primary" id="btnSaveAllSettings">保存全部设置</button>
           </div>
@@ -765,6 +954,51 @@
             <div class="hk-item"><span>窗口→圆屏</span><input id="hk_move_active_circle" /></div>
             <div class="hk-item"><span>显隐顶栏</span><input id="hk_toggle_hud" /></div>
             <div class="hk-item"><span>紧急恢复</span><input id="hk_emergency_recover" /></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: LIVE HARDWARE TESTER -->
+      <section class="view" id="view-hwtest">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">34 区内屏 &amp; 8 外键实时硬件测试</div>
+              <div class="card-sub" id="hwTestHint">点击「进入测试模式」后，拍外键或摸内屏 34 区将实时点亮并显示协议来源（不误关菜单）</div>
+            </div>
+            <div class="sys-group">
+              <button class="btn primary" id="btnHwTestToggle">进入测试模式</button>
+              <button class="btn" id="btnHwTestClear">清空记录</button>
+            </div>
+          </div>
+
+          <div class="hw-layout">
+            <div class="hw-canvas-box">
+              <svg class="hw-svg" id="hwTestSvg" viewBox="0 0 360 360" aria-label="舞萌34区触屏与8外键实时测试图"></svg>
+              <div style="margin-top:6px;font-size:12px;font-weight:800;color:var(--ink-muted);" id="hwTestCounter">已测分区：0 / 34 · 已测外键：0 / 8</div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:10px;min-width:0;">
+              <div class="card" style="padding:10px 12px;margin:0;">
+                <div class="card-title" style="font-size:14px;margin-bottom:8px;">外圈 RGB 试灯</div>
+                <div class="led-btn-grid">
+                  <button class="btn primary" data-led-test="guide">引导色</button>
+                  <button class="btn orange" data-led-test="rainbow">彩虹流光</button>
+                  <button class="btn" data-led-test="flash">白光闪测</button>
+                  <button class="btn danger" data-led-test="off">全部熄灯</button>
+                </div>
+              </div>
+
+              <div class="card" style="padding:10px 12px;margin:0;">
+                <div class="card-head" style="margin-bottom:6px;">
+                  <div class="card-title" style="font-size:14px;">实时信号流</div>
+                  <span class="hw-src-tag" id="hwLastSource">待机</span>
+                </div>
+                <div class="hw-log" id="hwTestLog">
+                  <div class="hw-log-row"><span>等待外键或 34 区触屏信号...</span></div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </section>

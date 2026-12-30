@@ -22,6 +22,13 @@
     toastTimer: null,
     confirmPower: { act: null, timer: null, busy: false },
     draggingOpacity: false,
+    draggingLedBrightness: false,
+    hwTestActive: false,
+    hwSeenZones: new Set(),
+    hwSeenButtons: new Set(),
+    hwKeyTimers: {},
+    hwLogs: [],
+    updateInfo: null,
     gamesSig: "",
     appsSig: "",
     shortcutsSig: "",
@@ -78,11 +85,27 @@
     state.toastTimer = setTimeout(() => el.classList.add("hidden"), 2500);
   }
 
-  const TABS = ["start", "windows", "appearance", "settings"];
+  const TABS = ["start", "windows", "appearance", "settings", "hwtest"];
+
+  function setHardwareTestMode(enabled) {
+    const next = !!enabled;
+    state.hwTestActive = next;
+    const btn = $("btnHwTestToggle");
+    if (btn) {
+      btn.textContent = next ? "退出测试模式" : "进入测试模式";
+      btn.classList.toggle("orange", next);
+      btn.classList.toggle("primary", !next);
+    }
+    api("/api/hardware-test/mode", "POST", { enabled: next }).catch(() => {});
+  }
 
   function switchTab(tab, opts = {}) {
     const valid = TABS.includes(tab) ? tab : "start";
-    const changed = state.activeTab !== valid;
+    const prev = state.activeTab;
+    const changed = prev !== valid;
+    if (prev === "hwtest" && valid !== "hwtest" && state.hwTestActive) {
+      setHardwareTestMode(false);
+    }
     state.activeTab = valid;
     document.querySelectorAll(".nav-pill").forEach((b) => {
       const active = b.dataset.tab === valid;
@@ -315,6 +338,34 @@
       }
     }
 
+    const led = st.led_output || {};
+    const ledStatusEl = $("ledStatusText");
+    if (ledStatusEl) {
+      const bks = Array.isArray(led.connected_backends) ? led.connected_backends : [];
+      if (led.enabled === false || led.mode === "off") {
+        ledStatusEl.textContent = "外圈 RGB 灯光联动已关闭";
+      } else if (led.released) {
+        ledStatusEl.textContent = `已熄灯并释放灯板（原因：${led.release_reason || "游戏模式"}）`;
+      } else if (bks.length) {
+        ledStatusEl.textContent = `已联动：${bks.join("、")} · 游戏启动前自动释放`;
+      } else {
+        ledStatusEl.textContent = `等待灯板连接（支持 Maimoller / NPro / 串口灯板）${led.last_error ? " · " + led.last_error : ""}`;
+      }
+    }
+
+    if ($("appVersionText") && st.version) {
+      $("appVersionText").textContent = `当前版本：v${st.version} · Maimai-Win-Launcher`;
+    }
+    if (typeof st.hardware_test_active === "boolean" && st.hardware_test_active !== state.hwTestActive) {
+      state.hwTestActive = st.hardware_test_active;
+      const btn = $("btnHwTestToggle");
+      if (btn) {
+        btn.textContent = state.hwTestActive ? "退出测试模式" : "进入测试模式";
+        btn.classList.toggle("orange", state.hwTestActive);
+        btn.classList.toggle("primary", !state.hwTestActive);
+      }
+    }
+
     if (syncForms) {
       $("setAutoGuard").checked = !!cfg.auto_guard_enabled;
       $("setWorkLock").checked = !!cfg.work_area_lock_enabled;
@@ -339,6 +390,16 @@
       if ($("setHidNproWinusb")) $("setHidNproWinusb").checked = hip.npro_winusb !== false;
       if ($("setHidPdxTouch")) $("setHidPdxTouch").checked = hip.pdx_touch !== false;
       if ($("setHidFlTouch")) $("setHidFlTouch").checked = hip.fl_touch !== false;
+      const ledc = cfg.led_output || {};
+      if ($("setLedEnabled")) $("setLedEnabled").checked = ledc.enabled !== false;
+      if ($("setLedMode")) $("setLedMode").value = ledc.mode || "prism_guide";
+      if ($("setLedSerialBaud")) $("setLedSerialBaud").value = String(ledc.serial_baudrate || 115200);
+      renderLedSerialPorts(ledc.serial_port || "");
+      const lb = typeof ledc.brightness === "number" ? ledc.brightness : 0.75;
+      if (!state.draggingLedBrightness && $("setLedBrightness")) {
+        $("setLedBrightness").value = String(lb);
+        if ($("lblLedBrightness")) $("lblLedBrightness").textContent = `${Math.round(lb * 100)}%`;
+      }
       const hk = cfg.hotkeys || {};
       Object.keys(hk).forEach((k) => {
         const inp = $(`hk_${k}`);
@@ -396,12 +457,152 @@
     sel.value = cur;
   }
 
+  function renderLedSerialPorts(selectedPort, preserveCurrent = false) {
+    const sel = $("setLedSerialPort");
+    if (!sel) return;
+    const picked = preserveCurrent ? sel.value : null;
+    const cur = (picked !== null ? picked : (selectedPort || "")).toUpperCase();
+    const ports = Array.from(new Set([...(state.serialPorts || []), ...(cur ? [cur] : [])]));
+    sel.innerHTML = `<option value="">不启用独立串口灯板</option>` + ports
+      .map((p) => {
+        const found = (state.serialPorts || []).includes(p);
+        return `<option value="${escapeHtml(p)}">${escapeHtml(p)}${found ? " (在线)" : ""}</option>`;
+      })
+      .join("");
+    sel.value = cur;
+  }
+
   async function loadSerialPorts(preserveCurrent = false) {
     try {
       const res = await api("/api/serial-ports");
       state.serialPorts = res.ports || [];
       renderSerialPorts(state.status?.config?.touch_sensor?.port || "COM3", preserveCurrent);
+      renderLedSerialPorts(state.status?.config?.led_output?.serial_port || "", preserveCurrent);
     } catch (e) {}
+  }
+
+  // Build crisp 1:1 34-zone + 8-outer-key interactive SVG hardware test diagram
+  function initHardwareTesterSvg() {
+    const svg = $("hwTestSvg");
+    if (!svg) return;
+    const cx = 180, cy = 180;
+    const pt = (r, deg) => {
+      const rad = (deg * Math.PI) / 180;
+      return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)];
+    };
+    const sector = (r1, r2, a1, a2) => {
+      const [x1, y1] = pt(r2, a1);
+      const [x2, y2] = pt(r2, a2);
+      const [x3, y3] = pt(r1, a2);
+      const [x4, y4] = pt(r1, a1);
+      return `M${x1.toFixed(1)},${y1.toFixed(1)} A${r2},${r2} 0 0,1 ${x2.toFixed(1)},${y2.toFixed(1)} L${x3.toFixed(1)},${y3.toFixed(1)} A${r1},${r1} 0 0,0 ${x4.toFixed(1)},${y4.toFixed(1)} Z`;
+    };
+    const parts = [];
+    // Outer ring background circle
+    parts.push(`<circle cx="${cx}" cy="${cy}" r="172" fill="#e8f1fd" stroke="#c2d6f0" stroke-width="2"/>`);
+    parts.push(`<circle cx="${cx}" cy="${cy}" r="138" fill="#ffffff" stroke="#c7d8ee" stroke-width="2"/>`);
+
+    // 8 Outer physical buttons (clockwise from 12:45: 1..8)
+    for (let i = 0; i < 8; i++) {
+      const mid = -67.5 + i * 45;
+      const d = sector(142, 169, mid - 16, mid + 16);
+      const [lx, ly] = pt(155.5, mid);
+      parts.push(`<path class="hw-key" data-hw-btn="${i + 1}" d="${d}"/>`);
+      parts.push(`<text class="hw-key-lbl" x="${lx.toFixed(1)}" y="${ly.toFixed(1)}">${i + 1}</text>`);
+    }
+
+    // A1..A8 (outer touch sectors) & D1..D8 (between A sectors)
+    for (let i = 0; i < 8; i++) {
+      const aMid = -67.5 + i * 45;
+      const [alx, aly] = pt(116, aMid);
+      parts.push(`<path class="hw-zone" data-hw-zone="A${i + 1}" d="${sector(96, 134, aMid - 14.5, aMid + 14.5)}"/>`);
+      parts.push(`<text class="hw-zone-lbl" x="${alx.toFixed(1)}" y="${aly.toFixed(1)}">A${i + 1}</text>`);
+
+      const dMid = -90 + i * 45;
+      const [dlx, dly] = pt(117, dMid);
+      parts.push(`<path class="hw-zone" data-hw-zone="D${i + 1}" d="${sector(100, 134, dMid - 6.8, dMid + 6.8)}"/>`);
+      parts.push(`<text class="hw-zone-lbl" style="font-size:9px;" x="${dlx.toFixed(1)}" y="${dly.toFixed(1)}">D${i + 1}</text>`);
+    }
+
+    // E1..E8 (between A/D and B ring)
+    for (let i = 0; i < 8; i++) {
+      const eMid = -90 + i * 45;
+      const [ex, ey] = pt(84, eMid);
+      const r = 13;
+      const pts = `${ex},${ey - r} ${ex + r},${ey} ${ex},${ey + r} ${ex - r},${ey}`;
+      parts.push(`<polygon class="hw-zone" data-hw-zone="E${i + 1}" points="${pts}"/>`);
+      parts.push(`<text class="hw-zone-lbl" style="font-size:9px;" x="${ex.toFixed(1)}" y="${ey.toFixed(1)}">E${i + 1}</text>`);
+    }
+
+    // B1..B8 (inner ring around C)
+    for (let i = 0; i < 8; i++) {
+      const bMid = -67.5 + i * 45;
+      const [blx, bly] = pt(63, bMid);
+      parts.push(`<path class="hw-zone" data-hw-zone="B${i + 1}" d="${sector(44, 82, bMid - 15, bMid + 15)}"/>`);
+      parts.push(`<text class="hw-zone-lbl" x="${blx.toFixed(1)}" y="${bly.toFixed(1)}">B${i + 1}</text>`);
+    }
+
+    // Center C1 (right half) & C2 (left half)
+    parts.push(`<path class="hw-zone" data-hw-zone="C1" d="M181,143 A37,37 0 0,1 181,217 Z"/>`);
+    parts.push(`<text class="hw-zone-lbl" x="197" y="180">C1</text>`);
+    parts.push(`<path class="hw-zone" data-hw-zone="C2" d="M179,217 A37,37 0 0,1 179,143 Z"/>`);
+    parts.push(`<text class="hw-zone-lbl" x="163" y="180">C2</text>`);
+
+    svg.innerHTML = parts.join("");
+  }
+
+  function updateHwTestCounter() {
+    const el = $("hwTestCounter");
+    if (el) el.textContent = `已测分区：${state.hwSeenZones.size} / 34 · 已测外键：${state.hwSeenButtons.size} / 8`;
+  }
+
+  function appendHwLog(summary, source) {
+    const srcName = source || "unknown";
+    if ($("hwLastSource")) $("hwLastSource").textContent = srcName;
+    const now = new Date();
+    const ts = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}`;
+    state.hwLogs.unshift({ summary, srcName, ts });
+    if (state.hwLogs.length > 10) state.hwLogs.pop();
+    const box = $("hwTestLog");
+    if (!box) return;
+    box.innerHTML = state.hwLogs
+      .map((r) => `<div class="hw-log-row"><span><strong>${escapeHtml(r.summary)}</strong></span><span><span class="hw-src-tag">${escapeHtml(r.srcName)}</span> ${r.ts}</span></div>`)
+      .join("");
+  }
+
+  function handleHwTestEvent(msg) {
+    const svg = $("hwTestSvg");
+    if (!svg) return;
+    const source = msg.source || "unknown";
+    if (msg.kind === "button") {
+      const btnNum = Number(msg.button || 0);
+      if (btnNum >= 1 && btnNum <= 8) {
+        state.hwSeenButtons.add(btnNum);
+        const el = svg.querySelector(`[data-hw-btn="${btnNum}"]`);
+        if (el) {
+          el.classList.add("seen", "active");
+          clearTimeout(state.hwKeyTimers[btnNum]);
+          state.hwKeyTimers[btnNum] = setTimeout(() => el.classList.remove("active"), 260);
+        }
+        appendHwLog(`${btnNum} 号键按下`, source);
+      } else {
+        appendHwLog(`系统键 (${msg.action || msg.key || "?"})`, source);
+      }
+      updateHwTestCounter();
+      return;
+    }
+    if (msg.kind === "touch") {
+      const active = new Set(Array.isArray(msg.active) ? msg.active : []);
+      const pressed = Array.isArray(msg.pressed) ? msg.pressed : [];
+      pressed.forEach((z) => state.hwSeenZones.add(z));
+      svg.querySelectorAll("[data-hw-zone]").forEach((el) => {
+        const z = el.dataset.hwZone;
+        if (state.hwSeenZones.has(z)) el.classList.add("seen");
+        el.classList.toggle("active", active.has(z));
+      });
+      if (pressed.length) appendHwLog(`触屏 ${pressed.join(", ")}`, source);
+      updateHwTestCounter();
+    }
   }
 
   async function loadMonitors() {
@@ -888,6 +1089,82 @@
       }
     });
 
+    $("setLedBrightness")?.addEventListener("pointerdown", () => { state.draggingLedBrightness = true; });
+    $("setLedBrightness")?.addEventListener("input", () => {
+      const val = Number($("setLedBrightness").value);
+      if ($("lblLedBrightness")) $("lblLedBrightness").textContent = `${Math.round(val * 100)}%`;
+    });
+    window.addEventListener("pointerup", () => { state.draggingLedBrightness = false; });
+
+    $("btnCheckUpdate")?.addEventListener("click", async () => {
+      const btn = $("btnCheckUpdate");
+      const box = $("updateInfoBox");
+      const applyBtn = $("btnApplyUpdate");
+      btn.disabled = true;
+      btn.textContent = "检查中...";
+      try {
+        const info = await api("/api/update/check");
+        state.updateInfo = info;
+        if (box) {
+          box.classList.remove("hidden");
+          if (info.has_update) {
+            box.innerHTML = `<strong>发现新版本 v${escapeHtml(info.latest_version)}</strong>（当前 v${escapeHtml(info.current_version)}）<br/>SHA256: <code style="font-size:11px;">${escapeHtml(info.sha256 || "未提供")}</code>`;
+          } else {
+            box.innerHTML = `当前已是最新版本（<strong>v${escapeHtml(info.current_version)}</strong>）`;
+          }
+        }
+        if (applyBtn) {
+          applyBtn.classList.toggle("hidden", !(info.has_update && info.can_self_update));
+        }
+        showToast(info.has_update ? `发现新版本 v${info.latest_version}` : "当前已是最新版本");
+      } catch (e) {
+        showToast(e.message || "检查更新失败");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "检查更新";
+      }
+    });
+
+    $("btnApplyUpdate")?.addEventListener("click", async () => {
+      const btn = $("btnApplyUpdate");
+      btn.disabled = true;
+      btn.textContent = "下载校验中...";
+      try {
+        await api("/api/update/apply", "POST", { confirm: true });
+        showToast("校验通过，正在自动替换并重启...");
+      } catch (e) {
+        showToast(e.message || "自动更新失败");
+        btn.disabled = false;
+        btn.textContent = "下载并更新";
+      }
+    });
+
+    $("btnHwTestToggle")?.addEventListener("click", () => {
+      setHardwareTestMode(!state.hwTestActive);
+    });
+
+    $("btnHwTestClear")?.addEventListener("click", () => {
+      state.hwSeenZones.clear();
+      state.hwSeenButtons.clear();
+      state.hwLogs = [];
+      const svg = $("hwTestSvg");
+      if (svg) svg.querySelectorAll(".seen, .active").forEach((el) => el.classList.remove("seen", "active"));
+      if ($("hwTestLog")) $("hwTestLog").innerHTML = `<div class="hw-log-row"><span>记录已清空，等待输入信号...</span></div>`;
+      if ($("hwLastSource")) $("hwLastSource").textContent = "待机";
+      updateHwTestCounter();
+    });
+
+    document.querySelectorAll("[data-led-test]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        try {
+          await api("/api/led/test", "POST", { effect: b.dataset.ledTest });
+          showToast(`已发送试灯指令：${b.textContent}`);
+        } catch (e) {
+          showToast(e.message || "试灯指令发送失败");
+        }
+      });
+    });
+
     $("btnSaveAllSettings").addEventListener("click", async () => {
       const wl = $("setWhitelist").value
         .split(/\r?\n/)
@@ -924,6 +1201,13 @@
               pdx_touch: $("setHidPdxTouch") ? $("setHidPdxTouch").checked : true,
               fl_touch: $("setHidFlTouch") ? $("setHidFlTouch").checked : true,
             },
+          },
+          led_output: {
+            enabled: $("setLedEnabled") ? $("setLedEnabled").checked : true,
+            mode: $("setLedMode") ? $("setLedMode").value : "prism_guide",
+            brightness: Number($("setLedBrightness") ? $("setLedBrightness").value : 0.75),
+            serial_port: $("setLedSerialPort") ? $("setLedSerialPort").value : "",
+            serial_baudrate: Number($("setLedSerialBaud") ? $("setLedSerialBaud").value : 115200),
           },
           hotkeys: {
             toggle_mode: $("hk_toggle_mode").value.trim(),
@@ -988,6 +1272,10 @@
       if (gen !== state.wsGen) return;
       try {
         const msg = JSON.parse(ev.data);
+        if (msg.type === "hw_test_event") {
+          handleHwTestEvent(msg);
+          return;
+        }
         if (msg.type === "panel_button" && msg.action) {
           handlePanelButton(msg.action);
           return;
@@ -1042,6 +1330,7 @@
   async function init() {
     fitPanel();
     window.addEventListener("resize", fitPanel);
+    initHardwareTesterSvg();
     bind();
     await Promise.all([loadMonitors(), loadDesktopShortcuts(), loadSerialPorts()]);
     try {

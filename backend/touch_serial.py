@@ -184,6 +184,9 @@ class Win32SerialTransport:
         handle = self._require_handle()
         _check(self._api.PurgeComm(handle, 0x000C))  # PURGE_TXCLEAR | PURGE_RXCLEAR
 
+    def discard_input(self):
+        _check(self._api.PurgeComm(self._require_handle(), 0x0008))  # PURGE_RXCLEAR
+
     def close(self):
         if self.is_open:
             self.close_confirmed = False

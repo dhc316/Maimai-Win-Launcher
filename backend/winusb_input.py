@@ -315,6 +315,7 @@ def _api():
         (usb, "WinUsb_SetPipePolicy", [p, b, d, d, p]),
         (usb, "WinUsb_ControlTransfer", [p, _SetupPacket, *transfer]),
         (usb, "WinUsb_ReadPipe", [p, b, *transfer]),
+        (usb, "WinUsb_WritePipe", [p, b, *transfer]),
         (usb, "WinUsb_AbortPipe", [p, b]),
         (usb, "WinUsb_Free", [p]),
     ):
@@ -404,12 +405,13 @@ def scan_supported_devices():
 
 
 class WinUsbTransport:
-    """The reader owns open/read/close. Only interrupt may run concurrently."""
+    """The reader owns open/read/close. Output uses the matching Bulk OUT pipe."""
 
     def __init__(self, device):
         self.device = device
         self.api = _api()
         self._file = self._usb = self._pipe = None
+        self._out_pipe = None
         self._interfaces = []
         self._lock = threading.Lock()
 
@@ -425,6 +427,9 @@ class WinUsbTransport:
         self._interfaces.append(usb.value)
         self._usb, number, pipe = self._resolve_pipe(usb.value)
         timeout = _U32(100)
+        if self._out_pipe is not None:
+            if not api.WinUsb_SetPipePolicy(self._usb, self._out_pipe, 3, c.sizeof(timeout), c.byref(timeout)):
+                self._out_pipe = None  # Don't sacrifice working input for optional output.
         hid._check(api.WinUsb_SetPipePolicy(self._usb, pipe, 3, c.sizeof(timeout), c.byref(timeout)))
         self._buf = (_U8 * (256 if self.device.profile == "npro_winusb" else 64))()
         self.device = replace(self.device, interface=number)
@@ -439,15 +444,23 @@ class WinUsbTransport:
         d = self.device
         if desc.number not in _DEVICES[d.vid, d.pid][2]:
             return None
+        incoming = outgoing = None
         for i in range(desc.endpoints):
             pipe = _Pipe()
             hid._check(self.api.WinUsb_QueryPipe(interface, 0, i, c.byref(pipe)))
             if d.profile == "npro_winusb":
-                if pipe.type != 2 or not 0x81 <= pipe.id <= 0x8F:
-                    continue
+                if pipe.type == 2:
+                    if incoming is None and 0x81 <= pipe.id <= 0x8F:
+                        incoming = pipe.id
+                    elif outgoing is None and 1 <= pipe.id <= 15:
+                        outgoing = pipe.id
+                continue
             elif pipe.type not in (2, 3) or pipe.id != _TOUCH_PIPES[d.profile, desc.number]:
                 continue
             return interface, desc.number, pipe.id
+        if incoming is not None:
+            self._out_pipe = outgoing
+            return interface, desc.number, incoming
         return None
 
     def _resolve_pipe(self, primary):
@@ -496,6 +509,17 @@ class WinUsbTransport:
             raise OSError("Invalid WinUSB control transfer count")
         return bytes(buf[:transferred.value]) if incoming else transferred.value
 
+    def write_pipe(self, data):
+        if self._out_pipe is None or self._usb is None:
+            return False
+        buf = (_U8 * len(data)).from_buffer_copy(data)
+        transferred = _U32()
+        hid._check(self.api.WinUsb_WritePipe(self._usb, self._out_pipe, buf, len(buf),
+                                             c.byref(transferred), None))
+        if transferred.value != len(buf):
+            raise OSError("Incomplete NPro LED write")
+        return True
+
     def read(self, cancel):
         transferred = _U32()
         if not self.api.WinUsb_ReadPipe(self._usb, self._pipe, self._buf, len(self._buf),
@@ -522,6 +546,7 @@ class WinUsbTransport:
             interfaces, handle = self._interfaces, self._file
             self._interfaces = []
             self._pipe = self._usb = self._file = None
+            self._out_pipe = None
         failed = []
         cleanup = [(usb, self.api.WinUsb_Free) for usb in reversed(interfaces)]
         cleanup.append((handle, self.api.CloseHandle))
@@ -569,6 +594,9 @@ class CabinetWinUsbService(hid.CabinetHIDService):
     kind = "WinUSB"
     profiles = frozenset(spec[0] for spec in _DEVICES.values())
     reader_type = _WinUsbReader
+
+    def send_npro_led(self, data):
+        return self._send_output("npro_winusb", "write_pipe", data)
 
     def __init__(self, transport_factory=None, enumerate_devices=None):
         super().__init__(transport_factory or WinUsbTransport, enumerate_devices or _enumerate)

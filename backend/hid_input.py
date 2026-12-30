@@ -152,6 +152,7 @@ def _api():
         (kernel, "SetEvent", B, [P]),
         (kernel, "ResetEvent", B, [P]),
         (kernel, "ReadFile", B, [P, P, D, pd, pov]),
+        (kernel, "WriteFile", B, [P, P, D, pd, pov]),
         (kernel, "WaitForMultipleObjects", D, [D, c.POINTER(P), B, D]),
         (kernel, "CancelIoEx", B, [P, pov]),
         (kernel, "GetOverlappedResult", B, [P, pov, pd, B]),
@@ -237,7 +238,7 @@ def scan_supported_devices() -> list[dict]:
 
 
 class Win32HIDTransport:
-    """One outstanding read. Only interrupt() may be called from another thread."""
+    """One outstanding read; output uses a separate OVERLAPPED on the same handle."""
 
     def __init__(self, device: HIDDevice):
         self.device = device
@@ -271,6 +272,7 @@ class Win32HIDTransport:
         if caps.input < minimum[self.device.profile]:
             raise OSError("HID input report too short for device profile")
         if self.device.profile == "maimoller":
+            self._writable = access == 0xC0000000 and caps.output == 64
             feature = (c.c_ubyte * max(33, caps.feature))(1)
             _check(api.HidD_GetFeature(handle, feature, len(feature)))
             if feature[0] != 1:
@@ -327,6 +329,32 @@ class Win32HIDTransport:
         if size.value > len(self._buf):
             raise OSError("Invalid HID read count")
         return self._buf.raw[:size.value]
+
+    def write_output(self, report):
+        if not getattr(self, "_writable", False):
+            return False
+        if len(report) != 64 or report[0] != 1:
+            raise ValueError("Invalid Maimoller report")
+        api, handle = self._api, self._file
+        event = api.CreateEventW(None, True, False, None)
+        _check(event)
+        try:
+            ov, size = _Overlapped(event=event), _DWORD()
+            buf = c.create_string_buffer(report, len(report))
+            if not api.WriteFile(handle, buf, len(buf), c.byref(size), c.byref(ov)):
+                if c.get_last_error() != 997:
+                    _check(False)
+                if api.WaitForMultipleObjects(1, (_HANDLE * 1)(event), False, 100) != 0:
+                    api.CancelIoEx(handle, c.byref(ov))
+                    # A cancellation request is not a completion notification.
+                    api.GetOverlappedResult(handle, c.byref(ov), c.byref(size), True)
+                    raise TimeoutError("Maimoller output timeout")
+            _check(api.GetOverlappedResult(handle, c.byref(ov), c.byref(size), False))
+            if size.value != len(buf):
+                raise OSError("Incomplete Maimoller output")
+            return True
+        finally:
+            _check(api.CloseHandle(event))
 
     def close(self):
         with self._lock:
@@ -394,6 +422,9 @@ class _Reader:
                     connected = True
                     if not s._failed:
                         s._last_error = ""
+                self.source = device.profile
+                with s._output_lock:
+                    s._outputs[device.path] = (device.profile, transport)
                 self.listen(decode, transport)
                 return
             except Exception as exc:
@@ -402,6 +433,9 @@ class _Reader:
                     return  # retry a disconnected device on the next scan
             finally:
                 if transport is not None:
+                    if connected:
+                        with s._output_lock:
+                            s._outputs.pop(device.path, None)
                     try:
                         if (transport.close() is False or getattr(transport, "is_open", False)
                                 or getattr(transport, "close_confirmed", None) is False):
@@ -418,6 +452,7 @@ class _Reader:
 
     def listen(self, decode, transport):
         s = self.service
+        source = (self.source,) if s._with_source else ()
         # Every connection starts with a fresh decoder and edge baseline.
         previous = {}
         while not self.cancel.is_set() and not s._cancel.is_set():
@@ -440,13 +475,15 @@ class _Reader:
                         if edges & (1 << bit) and key in bindings:
                             if self.cancel.is_set() or s._cancel.is_set():
                                 return
-                            s._on_button(key, bindings[key])
+                            s._on_button(key, bindings[key], *source)
                     if self.cancel.is_set() or s._cancel.is_set():
                         return
                     if frame.select and not old.select:
-                        s._on_button("select", "back")
-                    if frame.touch & ~old.touch and not (self.cancel.is_set() or s._cancel.is_set()):
-                        s._on_touch(mask_to_zones(frame.touch & ~old.touch), mask_to_zones(frame.touch))
+                        s._on_button("select", "back", *source)
+                    pressed = frame.touch & ~old.touch
+                    if (pressed or (source and frame.touch != old.touch)) and not (
+                            self.cancel.is_set() or s._cancel.is_set()):
+                        s._on_touch(mask_to_zones(pressed), mask_to_zones(frame.touch), *source)
                 except Exception:
                     log.exception("%s callback failed", s.kind)
 
@@ -486,6 +523,9 @@ class CabinetHIDService:
         self._cancel = threading.Event()
         self._started = False
         self._connected = {}
+        self._output_lock = threading.Lock()
+        self._outputs = {}
+        self._with_source = False
         self._readers = {}
         self._failed = False
         self._settle_until = 0.0
@@ -517,11 +557,34 @@ class CabinetHIDService:
                 self._released = False
                 self._cancel.set()
 
-    def start(self, config, bindings, on_button, on_touch, *, paused=False):
+    def _send_output(self, profile, method, data):
+        # Readers unpublish before close. Never hold _state across native I/O.
+        errors = []
+        sent = False
+        with self._output_lock:
+            if self._cancel.is_set():
+                return False
+            for name, transport in self._outputs.values():
+                write = getattr(transport, method, None)
+                if name == profile and write:
+                    try:
+                        if write(data) is not False:
+                            sent = True
+                    except OSError as exc:
+                        errors.append(str(exc))
+        if errors:
+            raise OSError("; ".join(errors))
+        return sent
+
+    def send_maimoller_led(self, report):
+        return self._send_output("maimoller", "write_output", report)
+
+    def start(self, config, bindings, on_button, on_touch, *, paused=False, with_source=False):
         with self._control:
             if self._thread and not self._drain("restart"):
                 raise RuntimeError(f"{self.kind} worker still active")
             self._started = True
+            self._with_source = with_source
             self._on_button, self._on_touch = on_button, on_touch
             self.reload(config, bindings)
             if paused or not self._config["enabled"]:

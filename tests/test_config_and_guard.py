@@ -366,6 +366,26 @@ class IconExtractTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
+    def test_led_config_migration_and_validation(self):
+        self.path.write_text('{"mode":"paused"}', encoding="utf8")
+        self.assertEqual(self.manager.load()["led_output"], dict(enabled=True, mode="prism_guide",
+                         brightness=0.75, serial_port="", serial_baudrate=115200))
+        for value in (1, 0, 0.1, 0.75):
+            cfg = self.manager.update({"led_output": dict(serial_port="com4", brightness=value)})
+            self.assertEqual(cfg["led_output"]["serial_port"], "COM4")
+            self.assertIsInstance(cfg["led_output"]["brightness"], float)
+        before = self.path.read_bytes()
+        for key, values in {
+            "brightness": (-0.1, 1.01, False, "1", float("nan")),
+            "enabled": (0, "true"), "mode": ("flash", 1), "extra": ("no",),
+            "serial_port": ("COM3", "COM0", "COM1000", "file", 3),
+            "serial_baudrate": (0, True, 115200.0, 4000001),
+        }.items():
+            for value in values:
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    self.manager.update({"led_output": {key: value}})
+                self.assertEqual(self.path.read_bytes(), before)
+
     def test_hid_defaults_merge_validation_and_atomicity(self):
         self.path.write_text('{"hid_input":{"profiles":{"npro_dx":false}}}', encoding="utf8")
         cfg = self.manager.load()["hid_input"]
@@ -1153,6 +1173,55 @@ class CabinetIOTests(unittest.TestCase):
 
 
 class GuardTests(unittest.TestCase):
+    def test_hardware_sources_and_reset(self):
+        guard = self.guard
+        self.ops.get_foreground_window_owner.return_value = dict(hwnd=10, pid=1, class_name="test")
+        events = []
+        guard.subscribe(events.append)
+        guard.open_panel("hwtest")
+        guard.set_hardware_test_mode(True)
+        events.clear()
+        guard._winmm_button("w", "top_right")
+        for profile in ("sega_io4", "maimoller", "adx_hid", "npro_dx", "npro_winusb"):
+            guard._hid_button("select", "back", profile)
+            self.assertEqual(events[-1]["source"], profile)
+            self.assertEqual(events[-1]["button"], 0)
+        self.assertEqual((events[0]["source"], events[0]["button"]), ("winmm", 1))
+        for profile in ("maimoller", "npro_dx", "npro_winusb", "pdx_touch", "fl_touch"):
+            guard._hid_touch(["D2", "E2", "A5", "A8"], ["D2"], profile)
+            self.assertEqual(events[-1]["source"], profile)
+        self.assertTrue(all(e["type"] == "hw_test_event" for e in events))
+        guard.close_panel()
+        self.assertFalse(guard.hardware_test_active)
+        guard.open_panel("hwtest")
+        guard.set_hardware_test_mode(True)
+        guard.set_mode("play")
+        self.assertFalse(guard.hardware_test_active)
+
+    def test_led_release_first_even_if_failed(self):
+        guard = self.guard
+        path = self.manager.config_path.with_name("mock.exe")
+        path.touch()
+        guard.update_config({"sinmai": {"exe_path": str(path)}})
+        guard.open_panel("hwtest")
+        guard.set_hardware_test_mode(True)
+        guard.touch_listener = Mock()
+        order = []
+        for name, obj in (("LED", guard.led_service), ("COM", guard.touch_listener),
+                          ("HID", guard.hid_service), ("WinUSB", guard.winusb_service)):
+            obj.release_sync = Mock(side_effect=lambda name=name, **kw: order.append(name) or name != "LED")
+        with self.assertRaisesRegex(RuntimeError, "LED"):
+            guard.launch_sinmai()
+        self.assertEqual(order, ["LED", "COM", "HID", "WinUSB"])
+        self.assertFalse(guard.hardware_test_active)
+        self.ops.launch_program.assert_not_called()
+        guard.led_service.release_sync.side_effect = lambda **kw: order.append("LED") or True
+        guard.touch_listener.get_status.return_value = {"released": True}
+        for action in (lambda: guard.set_mode("play"), guard.emergency_recover, guard.launch_sinmai):
+            order.clear()
+            action()
+            self.assertEqual(order, ["LED", "COM", "HID", "WinUSB"])
+
     def test_profile_reload_only_restarts_affected_channel(self):
         guard = fake_service(self, poll_interval=60, process_interval=60)
         guard.start()
@@ -1347,8 +1416,8 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(guard.should_capture_cabinet_io())
         events = []
         guard.subscribe(events.append)
-        touch(["C2"], ["C2"])
-        self.assertEqual(events[-1], dict(type="touch_event", pressed=["C2"], active=["C2"]))
+        touch(["C2"], ["C2"], "fl_touch")
+        self.assertEqual(events[-1], dict(type="touch_event", pressed=["C2"], active=["C2"], source="fl_touch"))
         guard.set_mode("play")
         usb.release_sync.assert_called_with(reason="play_mode")
         guard.set_mode("debug")
@@ -1417,7 +1486,8 @@ class GuardTests(unittest.TestCase):
         button("select", "back")
         self.assertEqual(events[-1]["action"], "back")
         touch(["A1"], ["A1", "C1"])
-        self.assertEqual(events[-1], dict(type="touch_event", pressed=["A1"], active=["A1", "C1"]))
+        self.assertEqual(events[-1], dict(type="touch_event", pressed=["A1"], active=["A1", "C1"],
+                                          source="maimoller"))
         self.guard.update_config({"cabinet_buttons": {"bindings": {"w": "menu"}}})
         self.assertEqual(hid.reload.call_args.args[1]["w"], "menu")
 
@@ -1587,7 +1657,7 @@ class GuardTests(unittest.TestCase):
         self.guard.emit_cabinet_button("c", "confirm")
         self.assertEqual(len(events), 1)
         self.assertIsInstance(events[0].pop("ts"), float)
-        self.assertEqual(events[0], dict(type="panel_button", key="c", action="confirm"))
+        self.assertEqual(events[0], dict(type="panel_button", key="c", action="confirm", source="keyboard"))
         self.guard.close_panel()
         for flag in ("calibration_open", "sinmai_running", "fullscreen_yielding"):
             with patch.object(self.guard, flag, True):
@@ -1624,7 +1694,7 @@ class GuardTests(unittest.TestCase):
         guard.start()
         bindings = DEFAULT_CONFIG["cabinet_buttons"]["bindings"]
         listener.start.assert_called_once_with(bindings, guard.should_capture_cabinet_io,
-                                               guard.emit_cabinet_button, enabled=False)
+                                               guard._winmm_button, enabled=False)
         guard.update_config({"cabinet_buttons": {"io_hid_enabled": True,
                                                   "bindings": {"x": "menu"}}})
         listener.reload.assert_called_once_with(dict(bindings, x="menu"), enabled=True)
@@ -1646,7 +1716,7 @@ class GuardTests(unittest.TestCase):
                     self.guard.emit_touch_event({"type": "touch_event", "pressed": pressed,
                                                  "released": [zone], "zones": ("B1",), "ts": 42})
                 self.assertTrue(self.guard.panel_open)
-                self.assertEqual(events, [dict(type="panel_touch", pressed=p, zones=["B1"], ts=42)
+                self.assertEqual(events, [dict(type="panel_touch", pressed=p, zones=["B1"], ts=42, source="serial")
                                           for p in (["D1", "A2"], [], [])])
                 events.clear()
                 self.guard.emit_touch_event({"type": "touch_event", "pressed": ["A1", zone]})

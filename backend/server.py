@@ -18,13 +18,14 @@ from starlette.concurrency import run_in_threadpool
 from PIL import Image
 
 from .window_guard import DEFAULT_CIRCLE, WindowGuardService
+from .updater import APP_VERSION, Updater
 
 log = logging.getLogger(__name__)
 
 _FORMATS = {".png": ("PNG", "image/png"), ".bmp": ("BMP", "image/bmp"),
             ".jpg": ("JPEG", "image/jpeg"), ".jpeg": ("JPEG", "image/jpeg"),
             ".webp": ("WEBP", "image/webp"), ".ico": ("ICO", "image/x-icon")}
-_EDGE_TYPES = {"cabinet_button", "touch_event", "panel_button", "panel_touch"}
+_EDGE_TYPES = {"cabinet_button", "touch_event", "panel_button", "panel_touch", "hw_test_event"}
 _MAX_EDGES = 256
 _SEND_TIMEOUT = 5
 
@@ -132,8 +133,9 @@ class _Mailbox:
             return edge, state, self.overflow
 
 
-def create_app(service: WindowGuardService, frontend_dir: Path | None = None) -> FastAPI:
-    app = FastAPI(title="Maimai-Win-Launcher")
+def create_app(service: WindowGuardService, frontend_dir: Path | None = None, *, updater=None) -> FastAPI:
+    app = FastAPI(title="Maimai-Win-Launcher", version=APP_VERSION)
+    updater = updater if updater is not None else Updater()
     root = Path(frontend_dir) if frontend_dir is not None else Path(__file__).resolve().parents[1] / "frontend"
 
     @app.middleware("http")
@@ -205,6 +207,26 @@ def create_app(service: WindowGuardService, frontend_dir: Path | None = None) ->
     @app.get("/api/status")
     def status():
         return service.get_status()
+
+    @app.post("/api/hardware-test/mode")
+    def hardware_test(enabled: bool = Body(..., embed=True, strict=True)):
+        return service.set_hardware_test_mode(enabled)
+
+    @app.post("/api/led/test")
+    def test_led(effect: str = Body(..., embed=True, strict=True)):
+        return service.test_led(effect)
+
+    @app.get("/api/update/check")
+    def check_update():
+        return updater.check()
+
+    @app.post("/api/update/apply")
+    def apply_update(tasks: BackgroundTasks, confirm: bool = Body(..., embed=True, strict=True)):
+        if confirm is not True:
+            raise ValueError("Update requires confirm=true")
+        result = updater.apply(confirm)
+        tasks.add_task(service.quit)
+        return result
 
     @app.get("/api/config")
     def config():
