@@ -306,12 +306,12 @@ class UpdateTests(unittest.TestCase):
 
     def test_metadata_and_update_eligibility(self):
         info = self.updater.check()
-        self.assertEqual(up.APP_VERSION, "2.0.0")
-        self.assertEqual(info, dict(current_version="2.0.0", latest_version="2.1.0", has_update=True,
+        self.assertEqual(up.APP_VERSION, "2.0.1")
+        self.assertEqual(info, dict(current_version="2.0.1", latest_version="2.1.0", has_update=True,
                          release_url=f"https://github.com/{up.GITHUB_REPO}/releases/latest",
                          asset_name=up.ASSET, asset_size=len(self.data), sha256=self.digest,
                          notes=self.release["body"], can_self_update=True))
-        self.release["tag_name"] = "v2.0.0"
+        self.release["tag_name"] = "v2.0.1"
         self.assertFalse(self.updater.check()["has_update"])
         with self.assertRaises(ValueError):
             self.updater.apply(True)

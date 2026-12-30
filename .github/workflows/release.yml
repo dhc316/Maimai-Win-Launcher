@@ -70,19 +70,24 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = if ("${{ inputs.tag }}") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
-          $notes = @"
-          ## Maimai-Win-Launcher $tag
-
-          ### 校验信息（供内置一键更新器自动核验）
-          - 文件名：``Maimai-Win-Launcher.exe``
-          - 大小：$env:EXE_SIZE bytes
-          - SHA256：``$env:EXE_SHA256``
-          "@
+          $mb = [math]::Round(([double]$env:EXE_SIZE) / 1MB, 2)
+          $lines = @(
+            "## Maimai-Win-Launcher $tag",
+            '',
+            '### 本次更新内容',
+            "- **单文件体积瘦身 58%**：优化 PyInstaller 打包配置，剔除无关大型依赖，单文件体积降至约 $mb MB，启动更快。",
+            '- **Windows 路径与 WebSocket 兼容性修复**：修复 `local_asset_path` 误拒 Windows 8.3 短路径及大小写差异路径的问题；WebSocket 快照改用 `asyncio.to_thread` 消除新版 AnyIO 下的取消挂起。',
+            '- **工程化与自动化保障**：新增零依赖前端状态机回归测试（9 项）与 GitHub Actions 自动 CI/CD 及社区手台打卡 Issue 模板。',
+            '',
+            '### 校验信息（供内置一键更新器自动核验）',
+            "- 文件名：``Maimai-Win-Launcher.exe``（$mb MB）",
+            "- SHA256：``$env:EXE_SHA256``"
+          )
           $notesFile = "$env:RUNNER_TEMP/release_notes.md"
-          [System.IO.File]::WriteAllText($notesFile, $notes, (New-Object System.Text.UTF8Encoding($false)))
+          [System.IO.File]::WriteAllText($notesFile, ($lines -join "`n"), (New-Object System.Text.UTF8Encoding($false)))
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag "dist/Maimai-Win-Launcher/Maimai-Win-Launcher.exe" "dist/Maimai-Win-Launcher/SHA256SUMS.txt" --clobber
           } else {
-            gh release create $tag "dist/Maimai-Win-Launcher/Maimai-Win-Launcher.exe" "dist/Maimai-Win-Launcher/SHA256SUMS.txt" --title "Maimai-Win-Launcher $tag" --notes-file $notesFile --generate-notes
+            gh release create $tag "dist/Maimai-Win-Launcher/Maimai-Win-Launcher.exe" "dist/Maimai-Win-Launcher/SHA256SUMS.txt" --title "Maimai-Win-Launcher $tag" --notes-file $notesFile
           }

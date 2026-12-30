@@ -14,7 +14,7 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.1"
 GITHUB_REPO = "dhc316/Maimai-Win-Launcher"
 ASSET = "Maimai-Win-Launcher.exe"
 API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

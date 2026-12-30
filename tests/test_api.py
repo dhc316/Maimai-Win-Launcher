@@ -501,7 +501,7 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
         status = self.post("hardware-test/mode", {"enabled": True})
         self.assertTrue(status["hardware_test_active"])
-        self.assertEqual(status["version"], "2.0.0")
+        self.assertEqual(status["version"], "2.0.1")
         with self.client.websocket_connect("/ws/events") as ws:
             self.assertEqual(ws.receive_json()["type"], "state_update")
             self.guard.emit_cabinet_button("q", "top_left")
