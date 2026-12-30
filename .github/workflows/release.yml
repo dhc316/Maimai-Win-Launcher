@@ -1,0 +1,88 @@
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v2.0.1)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Test, Build EXE & Publish Release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Run Python & Frontend regression tests
+        shell: pwsh
+        env:
+          MAIMAI_MOCK_WIN32_ICONS: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python -m unittest discover -s tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem frontend/*.js | ForEach-Object {
+            node --check $_.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          node --test tests/test_frontend_logic.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build single-file Maimai-Win-Launcher.exe
+        shell: pwsh
+        run: |
+          python -m PyInstaller --clean --noconfirm --distpath dist/Maimai-Win-Launcher Maimai-Win-Launcher.spec
+          $exe = "dist/Maimai-Win-Launcher/Maimai-Win-Launcher.exe"
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          $size = (Get-Item $exe).Length
+          "$hash  Maimai-Win-Launcher.exe" | Set-Content -Encoding ascii "dist/Maimai-Win-Launcher/SHA256SUMS.txt"
+          "EXE_SHA256=$hash" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "EXE_SIZE=$size" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "Built $exe ($size bytes) SHA256=$hash"
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = if ("${{ inputs.tag }}") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $notes = @"
+          ## Maimai-Win-Launcher $tag
+
+          ### 校验信息（供内置一键更新器自动核验）
+          - 文件名：``Maimai-Win-Launcher.exe``
+          - 大小：$env:EXE_SIZE bytes
+          - SHA256：``$env:EXE_SHA256``
+          "@
+          $notesFile = "$env:RUNNER_TEMP/release_notes.md"
+          [System.IO.File]::WriteAllText($notesFile, $notes, (New-Object System.Text.UTF8Encoding($false)))
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag "dist/Maimai-Win-Launcher/Maimai-Win-Launcher.exe" "dist/Maimai-Win-Launcher/SHA256SUMS.txt" --clobber
+          } else {
+            gh release create $tag "dist/Maimai-Win-Launcher/Maimai-Win-Launcher.exe" "dist/Maimai-Win-Launcher/SHA256SUMS.txt" --title "Maimai-Win-Launcher $tag" --notes-file $notesFile --generate-notes
+          }

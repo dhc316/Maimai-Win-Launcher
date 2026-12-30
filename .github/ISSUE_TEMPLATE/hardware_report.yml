@@ -1,0 +1,43 @@
+name: 手台实机兼容打卡（Hardware Report）
+description: 分享你在非 HDX 1080P 实机设备上的测试结果，帮助完善社区硬件兼容矩阵！
+title: "[Hardware] "
+labels: ["hardware-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢参与实机测试！目前作者仅持有 **HDX 1080P 单屏** 环境，你的实机反馈能直接帮助更多机台玩家确认兼容性。
+
+  - type: input
+    id: version
+    attributes:
+      label: 测试版本
+      placeholder: "例如：v2.0.0"
+    validations:
+      required: true
+
+  - type: input
+    id: hardware
+    attributes:
+      label: 手台型号、内屏方案与分辨率
+      placeholder: "例如：Maimoller IO V2 / PDX 新版 / 2K 2P 双竖屏 (2880×2560) / Windows 11"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 实机功能验证清单（请勾选正常工作的项）
+      options:
+        - label: 外圈 1~8 号实体键识别正常（无双触发/漏键）
+        - label: 内圈 34 区触屏识别正常（硬件测试页可点亮全区）
+        - label: 外圈 8 键 RGB 灯光联动正常
+        - label: 启动游戏前成功释放串口/USB，进游戏后触屏和按键完全正常
+        - label: 退出游戏后自动恢复桌面与触屏/按键控制
+        - label: 分辨率/2P 双屏布局与窗口防遮挡显示无错位
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: 详细体验、异常现象或改进建议
+      placeholder: "例如：哪个分区有偏移、设备 VID/PID、或某项功能需要注意的配置..."

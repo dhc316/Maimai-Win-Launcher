@@ -5,6 +5,7 @@
 **适用于舞萌手台 Windows 主机的舞萌游戏启动器，避免频繁使用鼠标和键盘，支持触摸屏与按键操作**
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=flat-square&logo=windows)](https://github.com/dhc316/Maimai-Win-Launcher)
+[![CI](https://github.com/dhc316/Maimai-Win-Launcher/actions/workflows/ci.yml/badge.svg)](https://github.com/dhc316/Maimai-Win-Launcher/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![Hardware](https://img.shields.io/badge/Hardware-全系内屏与外键%20(串口%20%2F%20IO4%20%2F%20mmlio%20%2F%20ADX%20%2F%20NPro%20%2F%20PDX%20%2F%20FLTouch)-FF5E9C?style=flat-square)](#触屏与外键操作一览)
 [![License](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-20A88A?style=flat-square)](LICENSE)
@@ -24,12 +25,22 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/images/home_ring1.png" alt="圆形触控主界面（B圈逐圈展开）" width="100%" /><br/>
-      <b>主页 · 1:1 舞萌物理触控分区软件盘</b>
+      <img src="docs/images/home_v2_apps.png" alt="v2.0 圆形触控主界面（桌面软件环 + 上屏实时监控）" width="100%" /><br/>
+      <b>主页第 1 页 · 1:1 物理触控软件环 + 上屏硬件监控</b>
     </td>
+    <td align="center" width="50%">
+      <img src="docs/images/home_v2_cmds.png" alt="v2.0 3D 翻转快捷指令环（中心游戏库不动）" width="100%" /><br/>
+      <b>主页第 2 页 · 3D 翻转快捷指令环（告别 Alt+F4）</b>
+    </td>
+  </tr>
+  <tr>
     <td align="center" width="50%">
       <img src="docs/images/game_select.png" alt="舞萌 DX 风格选游戏轮播页" width="100%" /><br/>
       <b>游戏库 · 3D 轮播选游戏页面</b>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/dual_2p_companion.png" alt="2P 双竖屏拼接伴随监控模式（方案 A）" width="100%" /><br/>
+      <b>2P 双竖屏拼接（方案 A）· 副屏监控仪表盘与大时钟</b>
     </td>
   </tr>
 </table>
@@ -100,8 +111,8 @@
       <b>首次启动 4 步全手台引导向导</b>
     </td>
     <td align="center" width="33%">
-      <img src="docs/images/system_panel.png" alt="触屏友好的系统设置菜单面板" width="100%" /><br/>
-      <b>触屏适配菜单（滑动/外键切页）</b>
+      <img src="docs/images/panel_v2.png" alt="触屏友好的系统设置菜单面板（含紧凑翻页箭头）" width="100%" /><br/>
+      <b>触屏适配菜单（紧凑翻页箭头/滑动切页）</b>
     </td>
   </tr>
 </table>
@@ -168,6 +179,7 @@ python app.py
 # 4. 运行自动化单元测试（全隔离 Mock，不会干扰当前桌面）
 $env:MAIMAI_MOCK_WIN32_ICONS = "1"
 python -m unittest discover -s tests
+node --test tests/test_frontend_logic.mjs
 
 # 5. 打包为单文件免 Python EXE
 pip install pyinstaller
@@ -216,7 +228,10 @@ Maimai-Win-Launcher/
 │   ├── panel.html / .js    # 触屏/外键友好型系统菜单、软件游戏管理、外观与硬件设置面板
 │   ├── taskbar.html / .js  # 上屏 12:5 顶部任务栏
 │   └── assets/logos/       # 内置舞萌风格矢量 Logo
-├── tests/                  # 360 项隔离测试（API、输入防穿透、跨源消抖、2P 校准/几何、系统监控、串口、USB、灯光、更新自回滚、窗口守护）
+├── .github/
+│   ├── workflows/          # GitHub Actions 自动 CI 测试（Python + Node）与 Tag 自动打包发布
+│   └── ISSUE_TEMPLATE/     # Bug 反馈与社区手台实机兼容打卡模板
+├── tests/                  # 360 项后端隔离测试 + Node 前端状态机回归测试（test_frontend_logic.mjs）
 ├── docs/images/            # README 展示截图
 └── Maimai-Win-Launcher.spec # PyInstaller 单文件管理员版打包配置
 ```

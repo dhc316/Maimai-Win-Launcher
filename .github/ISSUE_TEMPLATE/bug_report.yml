@@ -1,0 +1,63 @@
+name: Bug 反馈（问题报告）
+description: 反馈 Maimai-Win-Launcher 使用中遇到的异常、误触、显示错位或兼容性 Bug
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: 软件版本
+      description: 可在「菜单 → 系统设置 → 软件版本与检查更新」查看
+      placeholder: "例如：v2.0.0（单文件 EXE 版 / 源码版）"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: controller
+    attributes:
+      label: 手台 / 内屏硬件类型
+      options:
+        - HDX 手台（串口触屏 + 8外键）
+        - SEGA IO4 + 串口触屏
+        - Maimoller IO V2 (mmlio)
+        - ADX / NDX HID
+        - NPro DX (HID / WinUSB)
+        - PDX 独占电容内屏（新版 / AT32）
+        - FLTouch 独占电容内屏（飞龙等）
+        - 其他自定义手台 / 纯键鼠调试
+    validations:
+      required: true
+
+  - type: dropdown
+    id: display
+    attributes:
+      label: 显示器分辨率与单/双屏形态
+      options:
+        - 1080P 单竖屏 (1080×1920)
+        - 2K 单竖屏 (1440×2560)
+        - 4K 单竖屏 (2160×3840)
+        - 1080P 2P 双竖屏拼接 (2160×1920)
+        - 2K 2P 双竖屏拼接 (2880×2560)
+        - 4K 2P 双竖屏拼接 (4320×3840)
+        - 多显示器 / 其他分辨率
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤与现象
+      description: 请描述做了什么操作、实际发生了什么、预期应该发生什么
+      placeholder: |
+        1. 打开启动器...
+        2. 按了 X 号键 / 触摸了 XX 分区...
+        3. 实际出现...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 补充信息（系统版本 / DPI 缩放 / 报错截图或日志）
+      description: 如有 Maimai-Win-Launcher.log 或截图，可直接粘贴在此处
+      placeholder: "Windows 11 24H2，DPI 100%..."

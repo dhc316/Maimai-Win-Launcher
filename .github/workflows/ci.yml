@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Backend & Frontend Tests (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Run Python unit tests (isolated mocks)
+        shell: pwsh
+        env:
+          MAIMAI_MOCK_WIN32_ICONS: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python -m unittest discover -s tests -v
+
+      - name: Syntax-check all frontend JS files
+        shell: pwsh
+        run: |
+          Get-ChildItem frontend/*.js | ForEach-Object {
+            Write-Host "Checking $($_.Name)..."
+            node --check $_.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Run frontend JS state-machine regression tests
+        shell: pwsh
+        run: node --test tests/test_frontend_logic.mjs
