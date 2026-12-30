@@ -1186,6 +1186,45 @@ class CabinetIOTests(unittest.TestCase):
 
 
 class GuardTests(unittest.TestCase):
+    def test_cross_source_button_duplicates(self):
+        guard = self.guard
+        events = []
+        guard.subscribe(events.append)
+        for panel, key, kind in ((False, "d", "cabinet_button"), (True, "z", "panel_button")):
+            with self.subTest(panel=panel):
+                if panel:
+                    guard.open_panel()
+                events.clear()
+                with patch.object(guard.led_service, "flash_button") as flash, \
+                        patch("backend.window_guard.time.monotonic", side_effect=[0, .149, .150]):
+                    guard.emit_cabinet_button(key, "next")
+                    guard.emit_cabinet_button(key, "next", "winmm")
+                    self.assertEqual([e["type"] for e in events], [kind])
+                    flash.assert_called_once()
+                    guard.emit_cabinet_button(key, "next", "winmm")
+                    self.assertEqual([e["source"] for e in events], ["keyboard", "winmm"])
+
+    def test_button_bounce_is_per_key_and_action(self):
+        events = []
+        self.guard.subscribe(events.append)
+        with patch("backend.window_guard.time.monotonic", side_effect=[0, .059, .059, .059, .060]):
+            for key, action in (("d", "next"), ("d", "next"), ("z", "back"),
+                                ("d", "back"), ("d", "next")):
+                self.guard.emit_cabinet_button(key, action)
+        self.assertEqual([(e["key"], e["action"]) for e in events],
+                         [("d", "next"), ("z", "back"), ("d", "back"), ("d", "next")])
+
+    def test_hardware_test_keeps_raw_button_events(self):
+        self.guard.open_panel("hwtest")
+        self.guard.set_hardware_test_mode(True)
+        events = []
+        self.guard.subscribe(events.append)
+        with patch("backend.window_guard.time.monotonic", return_value=0):
+            for source in ("keyboard", "winmm", "winmm"):
+                self.guard.emit_cabinet_button("d", "next", source)
+        self.assertEqual([e["source"] for e in events], ["keyboard", "winmm", "winmm"])
+        self.assertTrue(all(e["type"] == "hw_test_event" for e in events))
+
     def test_hardware_sources_and_reset(self):
         guard = self.guard
         self.ops.get_foreground_window_owner.return_value = dict(hwnd=10, pid=1, class_name="test")

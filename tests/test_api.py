@@ -6,6 +6,7 @@ import logging
 import os
 import sys
 import threading
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -490,7 +491,7 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
         status = self.post("hardware-test/mode", {"enabled": True})
         self.assertTrue(status["hardware_test_active"])
-        self.assertEqual(status["version"], "1.4.0")
+        self.assertEqual(status["version"], "1.5.0")
         with self.client.websocket_connect("/ws/events") as ws:
             self.assertEqual(ws.receive_json()["type"], "state_update")
             self.guard.emit_cabinet_button("q", "top_left")
@@ -664,6 +665,19 @@ class ApiTests(unittest.TestCase):
         self.keys.stop.assert_called_once()
         self.ui.quit.assert_called_once()
 
+    def test_start_practice_tour(self):
+        self.guard.open_panel()
+        with self.client.websocket_connect("/ws/events") as ws:
+            self.assertEqual(ws.receive_json()["type"], "state_update")
+            self.assertEqual(self.post("onboarding/practice"), {"ok": True})
+            self.assertFalse(self.guard.panel_open)
+            self.ui.bottom.assert_called()
+            event = ws.receive_json()
+            if event["type"] == "state_update":
+                event = ws.receive_json()
+            self.assertIsInstance(event.pop("ts"), float)
+            self.assertEqual(event, {"type": "start_practice_tour"})
+
     def test_panel_input_fifo_across_queue_capacity(self):
         self.guard.open_panel()
         with self.client.websocket_connect("/ws/events") as ws:
@@ -684,8 +698,11 @@ class ApiTests(unittest.TestCase):
         with self.client.websocket_connect("/ws/events") as ws:
             self.assertEqual(ws.receive_json()["type"], "state_update")
             presses = [("c", "confirm"), ("x", "back"), ("c", "confirm")] * 24
-            for key, action in presses:
-                self.guard.emit_cabinet_button(key, action)
+            # Deliver distinct presses in a burst without sleeping between them.
+            with patch("backend.window_guard.time", wraps=time) as clock:
+                for i, (key, action) in enumerate(presses):
+                    clock.monotonic.return_value = i * 0.1
+                    self.guard.emit_cabinet_button(key, action)
             self.guard.set_mode("play", reason="Test")
             received = []
             for _ in range(len(presses) + 1):

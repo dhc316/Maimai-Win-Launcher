@@ -25,7 +25,8 @@ log = logging.getLogger(__name__)
 _FORMATS = {".png": ("PNG", "image/png"), ".bmp": ("BMP", "image/bmp"),
             ".jpg": ("JPEG", "image/jpeg"), ".jpeg": ("JPEG", "image/jpeg"),
             ".webp": ("WEBP", "image/webp"), ".ico": ("ICO", "image/x-icon")}
-_EDGE_TYPES = {"cabinet_button", "touch_event", "panel_button", "panel_touch", "hw_test_event"}
+_EDGE_TYPES = {"cabinet_button", "touch_event", "panel_button", "panel_touch", "hw_test_event",
+               "start_practice_tour"}
 _MAX_EDGES = 256
 _SEND_TIMEOUT = 5
 
@@ -382,6 +383,10 @@ def create_app(service: WindowGuardService, frontend_dir: Path | None = None, *,
     @app.post("/api/panel/close")
     def close_panel():
         return service.close_panel()
+
+    @app.post("/api/onboarding/practice")
+    def start_practice_tour():
+        return service.start_practice_tour()
 
     @app.post("/api/calibration/open")
     def open_calibration():

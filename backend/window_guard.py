@@ -114,6 +114,7 @@ class WindowGuardService:
         self.poll_interval = poll_interval
         self.process_interval = process_interval
         self._lock = threading.RLock()
+        self._last_button_emit: dict[tuple[str, str], tuple[float, str]] = {}
         self._stop = threading.Event()
         self._thread = None
         self._listeners = set()
@@ -424,6 +425,16 @@ class WindowGuardService:
         with self._lock:
             if not self._can_hold_inputs() or self.calibration_open:
                 return
+            if not (self.panel_open and self.hardware_test_active):
+                now = time.monotonic()
+                identity = (key, action)
+                previous = self._last_button_emit.get(identity)
+                if previous is not None:
+                    last_time, last_source = previous
+                    interval = 0.06 if source == last_source else 0.15
+                    if now < last_time + interval:
+                        return
+                self._last_button_emit[identity] = (now, source)
             button = RING_KEYS.index(key) + 1 if key in RING_KEYS else 0
             if button:
                 self.led_service.flash_button(button)
@@ -485,6 +496,7 @@ class WindowGuardService:
                 if self._thread and self._thread.is_alive():
                     return
                 self._recover_stale_state()
+                self._last_button_emit.clear()
                 self._stop.clear()
                 self._reloading_usb = False
                 self._emergency_yield = False
@@ -556,6 +568,7 @@ class WindowGuardService:
                 if self.cabinet_io_listener:
                     cleanup.callback(self.cabinet_io_listener.stop)
                 cleanup.enter_context(self._lock)
+                self._last_button_emit.clear()
                 self.hardware_test_active = False
                 if self.hotkeys:
                     cleanup.callback(self.hotkeys.stop)
@@ -1600,6 +1613,16 @@ class WindowGuardService:
             self._close_panel()
             self._notify()
             return {"ok": True, "panel_open": False}
+
+    def start_practice_tour(self) -> dict:
+        with self._lock:
+            if self.panel_open:
+                self.close_panel()
+            if self.calibration_open:
+                self.close_calibration()
+            self.show_desktop()
+        self._broadcast({"type": "start_practice_tour", "ts": time.time()})
+        return {"ok": True}
 
     def open_calibration(self) -> dict:
         with self._lock:

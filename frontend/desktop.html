@@ -497,12 +497,67 @@
       filter: drop-shadow(0 2px 5px rgba(24, 114, 198, 0.28));
     }
 
+    /* Slightly trimmer crystal-cyan round arrows on Home Page (aligned with 6/3号键 & A6/A3, zero E-ring overlap) */
+    .dx-round-nav.home-nav {
+      top: 636px;
+      width: 96px;
+      height: 96px;
+      border-width: 5px;
+    }
+    .dx-round-nav.home-nav.left { left: 68px; }
+    .dx-round-nav.home-nav.right { right: 68px; }
+    .dx-round-nav.home-nav svg { width: 40px; height: 40px; }
+
+    /* Home page subtle bottom indicator pill (Desktop Apps <-> Quick Commands) */
+    .home-page-pill {
+      position: absolute;
+      bottom: 118px;
+      left: 50%;
+      transform: translateX(-50%);
+      height: 36px;
+      padding: 0 18px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 2.5px solid #ffffff;
+      box-shadow: 0 8px 20px rgba(64, 82, 162, 0.2);
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      color: #253d7a;
+      font-size: 13.5px;
+      font-weight: 900;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      z-index: 16;
+      transition: transform 0.16s ease, box-shadow 0.16s ease;
+    }
+    .home-page-pill:hover { transform: translateX(-50%) scale(1.05); }
+    .home-page-pill:active { transform: translateX(-50%) scale(0.95); }
+    .home-page-dots { display: inline-flex; gap: 6px; align-items: center; }
+    .home-page-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: #c5d4ee;
+      transition: width 0.24s ease, background 0.24s ease;
+    }
+    .home-page-dot.active {
+      width: 22px;
+      background: linear-gradient(90deg, #43d6f5, #6c88f7);
+    }
+    .home-page-pill.is-cmd .home-page-dot.active {
+      background: linear-gradient(90deg, #ff8b6b, #ff5e9c);
+    }
+
     /* ===== PAGE 1: MAIMAI DX UNIFIED PRiSM CRYSTAL ROSETTE (C / B / E) ===== */
     .mai-zone-stage {
       position: absolute;
       inset: 0;
       width: 1056px;
       height: 1056px;
+      perspective: 1200px;
       pointer-events: none;
       z-index: 10;
     }
@@ -539,6 +594,69 @@
     .mai-zone-tile.tile-enter {
       animation: zoneTilePop 0.38s cubic-bezier(0.22, 1.24, 0.36, 1) both;
       animation-delay: calc(var(--i, 0) * 26ms);
+    }
+
+    /* 3D Ring Card Flip Animations (Center Game Hub stays rock-solid!) */
+    .mai-zone-tile.flip-out-next {
+      animation: ringFlipOutNext 0.19s cubic-bezier(0.55, 0.06, 0.68, 0.19) forwards;
+      animation-delay: calc(var(--i, 0) * 10ms);
+      pointer-events: none !important;
+    }
+    .mai-zone-tile.flip-out-prev {
+      animation: ringFlipOutPrev 0.19s cubic-bezier(0.55, 0.06, 0.68, 0.19) forwards;
+      animation-delay: calc(var(--i, 0) * 10ms);
+      pointer-events: none !important;
+    }
+    .mai-zone-tile.flip-in-next {
+      animation: ringFlipInNext 0.36s cubic-bezier(0.22, 1.28, 0.36, 1) both;
+      animation-delay: calc(var(--i, 0) * 18ms);
+    }
+    .mai-zone-tile.flip-in-prev {
+      animation: ringFlipInPrev 0.36s cubic-bezier(0.22, 1.28, 0.36, 1) both;
+      animation-delay: calc(var(--i, 0) * 18ms);
+    }
+
+    .mai-center-hub.hub-flip-pulse {
+      animation: hubAxisPulse 0.42s cubic-bezier(0.22, 1.2, 0.36, 1);
+    }
+
+    /* Quick Command Tile Styling (Page 2 Ring) */
+    .cmd-tile-icon {
+      width: 50px;
+      height: 50px;
+      border-radius: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #ffffff;
+      box-shadow: 0 6px 14px rgba(42, 64, 128, 0.22);
+      transition: transform 0.2s cubic-bezier(0.22, 1.4, 0.36, 1);
+    }
+    .cmd-tile-icon svg {
+      width: 26px;
+      height: 26px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2.3;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .mai-zone-tile:hover .cmd-tile-icon,
+    .mai-zone-tile.selected .cmd-tile-icon {
+      transform: translateY(-1px) scale(1.08);
+    }
+    .mai-zone-tile.is-cmd.armed .mai-tile-shape .tile-bg {
+      fill: #fff1f2;
+      stroke: #ff4d6d;
+      stroke-width: 4.5;
+    }
+    .mai-zone-tile.is-cmd.armed {
+      filter: drop-shadow(0 0 18px rgba(255, 77, 109, 0.72));
+      animation: cmdArmedPulse 0.85s ease-in-out infinite;
+    }
+    .mai-zone-tile.is-cmd.armed .dx-tile-name {
+      color: #d62845;
+      font-weight: 900;
     }
 
     .mai-zone-tile:hover {
@@ -1408,6 +1526,110 @@
       100% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
     }
 
+    @keyframes ringFlipOutNext {
+      0% { opacity: 1; transform: perspective(900px) rotateY(0deg) scale(1); }
+      100% { opacity: 0; transform: perspective(900px) rotateY(-86deg) scale(0.82); }
+    }
+    @keyframes ringFlipOutPrev {
+      0% { opacity: 1; transform: perspective(900px) rotateY(0deg) scale(1); }
+      100% { opacity: 0; transform: perspective(900px) rotateY(86deg) scale(0.82); }
+    }
+    @keyframes ringFlipInNext {
+      0% { opacity: 0; transform: perspective(900px) rotateY(86deg) scale(0.82); }
+      68% { opacity: 1; transform: perspective(900px) rotateY(-6deg) scale(1.03); }
+      100% { opacity: 1; transform: perspective(900px) rotateY(0deg) scale(1); }
+    }
+    @keyframes ringFlipInPrev {
+      0% { opacity: 0; transform: perspective(900px) rotateY(-86deg) scale(0.82); }
+      68% { opacity: 1; transform: perspective(900px) rotateY(6deg) scale(1.03); }
+      100% { opacity: 1; transform: perspective(900px) rotateY(0deg) scale(1); }
+    }
+    @keyframes hubAxisPulse {
+      0% { filter: drop-shadow(0 0 22px rgba(108, 198, 255, 0.42)) drop-shadow(0 14px 28px rgba(64, 82, 162, 0.22)); }
+      45% { filter: drop-shadow(0 0 38px rgba(101, 242, 223, 0.95)) drop-shadow(0 0 20px rgba(210, 150, 255, 0.72)); }
+      100% { filter: drop-shadow(0 0 22px rgba(108, 198, 255, 0.42)) drop-shadow(0 14px 28px rgba(64, 82, 162, 0.22)); }
+    }
+    @keyframes cmdArmedPulse {
+      0%, 100% { transform: scale(1.04); }
+      50% { transform: scale(1.09); }
+    }
+
+    /* ===== Non-Blocking Interactive Live Practice Tour Overlay ===== */
+    .practice-banner {
+      position: absolute;
+      top: 136px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 620px;
+      max-width: 82%;
+      background: rgba(255, 255, 255, 0.95);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 3.5px solid #59e3d8;
+      border-radius: 22px;
+      padding: 12px 18px;
+      box-shadow: 0 12px 32px rgba(42, 66, 146, 0.26), 0 0 0 4px rgba(101, 242, 223, 0.28);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      z-index: 45;
+      animation: toastPopIn 0.28s cubic-bezier(0.22, 1.35, 0.36, 1) both;
+    }
+    .practice-banner.hidden { display: none; }
+    .practice-copy {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+      text-align: left;
+    }
+    .practice-kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 900;
+      color: #1580d8;
+      letter-spacing: 0.04em;
+    }
+    .practice-step-badge {
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #3ac7f7, #6d89f7);
+      color: #ffffff;
+      font-size: 11px;
+    }
+    .practice-text {
+      font-size: 15px;
+      font-weight: 900;
+      color: #1a2d55;
+      line-height: 1.35;
+    }
+    .practice-skip-btn {
+      flex-shrink: 0;
+      height: 36px;
+      padding: 0 16px;
+      border-radius: 999px;
+      border: 2px solid #d2def0;
+      background: #f3f7fd;
+      color: #3a527e;
+      font-size: 13px;
+      font-weight: 900;
+      cursor: pointer;
+      transition: background 0.14s ease, transform 0.12s ease;
+    }
+    .practice-skip-btn:hover { background: #e5effd; color: #1648a0; transform: scale(1.04); }
+    .practice-skip-btn:active { transform: scale(0.95); }
+
+    .practice-pulse {
+      animation: practiceTargetPulse 1.05s ease-in-out infinite !important;
+    }
+    @keyframes practiceTargetPulse {
+      0%, 100% { filter: drop-shadow(0 0 8px rgba(72, 232, 218, 0.72)) brightness(1.02); }
+      50% { filter: drop-shadow(0 0 26px rgba(72, 232, 218, 1)) brightness(1.18); }
+    }
+
     /* ===== Dual-Screen 2P Companion Half & Live System Monitor ===== */
     .cab-half {
       position: absolute;
@@ -1811,18 +2033,18 @@
               </linearGradient>
             </defs>
 
-            <!-- Top-Left Outer Key q (11:15): Close Current Software (Home Page Only) -->
+            <!-- Top-Left Outer Key q (11:15): Close Current Software / Back to Apps -->
             <g class="dx-sector-btn" id="btnHomeCloseApp" data-ring-key="q">
               <path id="homeTopLeftArc" fill="url(#dxCloseFill)" stroke="#ffffff" stroke-width="5" stroke-linejoin="round"/>
               <path id="homeTopLeftGloss" fill="rgba(255,255,255,0.22)" pointer-events="none"/>
-              <text class="dx-sector-text sm" transform="translate(357,98) rotate(-22.5)">关闭软件</text>
+              <text class="dx-sector-text sm" id="homeTopLeftText" transform="translate(357,98) rotate(-22.5)">关闭软件</text>
             </g>
 
-            <!-- Top-Right Outer Key w (12:45): Open Selected Software (Home Page Only) -->
+            <!-- Top-Right Outer Key w (12:45): Open Selected Software / Execute Quick Command -->
             <g class="dx-sector-btn" id="btnHomeLaunchApp" data-ring-key="w">
               <path id="homeTopRightArc" fill="url(#dxOpenFill)" stroke="#ffffff" stroke-width="5" stroke-linejoin="round"/>
               <path id="homeTopRightGloss" fill="rgba(255,255,255,0.22)" pointer-events="none"/>
-              <text class="dx-sector-text sm" transform="translate(723,98) rotate(22.5)">打开软件</text>
+              <text class="dx-sector-text sm" id="homeTopRightText" transform="translate(723,98) rotate(22.5)">打开软件</text>
             </g>
 
             <!-- Bottom-Left Outer Key x (6:45): Menu -->
@@ -1839,6 +2061,22 @@
               <text class="dx-sector-text" id="homeRightText" transform="translate(724,984) rotate(-22.5)">开始</text>
             </g>
           </svg>
+
+          <!-- Home Page Left/Right Crystal Cyan Flip Arrows (6号键/A6 & 3号键/A3: Desktop Apps <-> Quick Commands) -->
+          <button class="dx-round-nav home-nav left" id="btnHomePagePrev" data-ring-key="z" title="翻页：桌面软件 / 快捷指令 (6号键 / A6)">
+            <svg viewBox="0 0 24 24"><path d="M16.5 4.5L6 12l10.5 7.5V4.5z"/></svg>
+          </button>
+          <button class="dx-round-nav home-nav right" id="btnHomePageNext" data-ring-key="d" title="翻页：桌面软件 / 快捷指令 (3号键 / A3)">
+            <svg viewBox="0 0 24 24"><path d="M7.5 4.5L18 12 7.5 19.5V4.5z"/></svg>
+          </button>
+
+          <button class="home-page-pill" id="homePagePill" title="点击或按 6/3 号键切换桌面软件 / 快捷指令">
+            <span class="home-page-dots">
+              <span class="home-page-dot active" id="homeDot0"></span>
+              <span class="home-page-dot" id="homeDot1"></span>
+            </span>
+            <span id="homePageLabel">桌面软件</span>
+          </button>
         </div>
 
         <!-- PAGE 2: MAIMAI DX SONG-SELECT STYLE GAME CAROUSEL -->
@@ -1902,6 +2140,18 @@
               <text class="dx-sector-text sm" id="obRedText" transform="translate(724,984) rotate(-22.5)">下一步</text>
             </g>
           </svg>
+        </div>
+
+        <!-- Non-blocking Live Interactive Practice Tour Banner (Post-Onboarding / Replayable) -->
+        <div class="practice-banner hidden" id="practiceBanner">
+          <div class="practice-copy">
+            <div class="practice-kicker">
+              <span class="practice-step-badge" id="practiceStepBadge">实操引导 1/4</span>
+              <span id="practiceSubHint">可直接用外键、内屏触控或鼠标操作</span>
+            </div>
+            <div class="practice-text" id="practiceText">试一试：按 3 号键 / 6 号键（或轻触左右蓝箭头）翻到快捷指令页</div>
+          </div>
+          <button class="practice-skip-btn" id="btnSkipPractice">跳过引导</button>
         </div>
 
         <div class="dx-toast hidden" id="dxToast"></div>

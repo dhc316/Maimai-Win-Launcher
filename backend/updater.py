@@ -12,7 +12,7 @@ import threading
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 GITHUB_REPO = "dhc316/Maimai-Win-Launcher"
 ASSET = "Maimai-Win-Launcher.exe"
 API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

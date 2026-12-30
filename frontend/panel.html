@@ -126,7 +126,7 @@
     .panel-body {
       flex: 1;
       overflow-y: auto;
-      padding: 14px;
+      padding: 14px 22px;
       touch-action: pan-y;
       -webkit-overflow-scrolling: touch;
       user-select: none;
@@ -168,6 +168,38 @@
     }
 
     .scroll-mini:hover { background: #e8f2ff; border-color: #7ab3ff; color: var(--blue-dark); }
+
+    /* Compact crystal-cyan left/right page-flip buttons (aligned with 6/3号键 & A6/A3 touch zones) */
+    .panel-side-nav {
+      position: absolute;
+      top: 56%;
+      transform: translateY(-50%);
+      width: 32px;
+      height: 62px;
+      border-radius: 999px;
+      border: 2.5px solid rgba(255, 255, 255, 0.96);
+      background: linear-gradient(180deg, rgba(114, 232, 255, 0.92) 0%, rgba(44, 162, 244, 0.92) 100%);
+      box-shadow: 0 0 0 2px rgba(101, 242, 223, 0.28), 0 6px 14px rgba(34, 114, 206, 0.28);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 30;
+      opacity: 0.86;
+      transition: transform 0.14s ease, opacity 0.14s ease, filter 0.14s ease;
+    }
+    .panel-side-nav.left { left: 4px; }
+    .panel-side-nav.right { right: 4px; }
+    .panel-side-nav:hover { opacity: 1; filter: brightness(1.08); transform: translateY(-50%) scale(1.06); }
+    .panel-side-nav.left.pressed,
+    .panel-side-nav.left:active { opacity: 1; filter: brightness(1.2); transform: translateY(-50%) translateX(-3px) scale(0.92); }
+    .panel-side-nav.right.pressed,
+    .panel-side-nav.right:active { opacity: 1; filter: brightness(1.2); transform: translateY(-50%) translateX(3px) scale(0.92); }
+    .panel-side-nav svg {
+      width: 18px;
+      height: 18px;
+      fill: #ffffff;
+      filter: drop-shadow(0 1px 2px rgba(18, 86, 164, 0.3));
+    }
 
     .view { display: none; flex-direction: column; gap: 12px; }
     .view.active { display: flex; }
@@ -795,6 +827,7 @@
               <div class="card-sub">微调 9:16 机台框边界，或重新打开首次使用向导</div>
             </div>
             <div class="sys-group">
+              <button class="btn primary" id="btnStartPractice">功能实操引导</button>
               <button class="btn" id="btnReplayOnboarding">重看新手引导</button>
               <button class="btn orange" id="btnOpenCalib">全屏标定</button>
             </div>
@@ -956,7 +989,7 @@
           <div class="card-head">
             <div>
               <div class="card-title">软件版本与检查更新</div>
-              <div class="card-sub" id="appVersionText">当前版本：v1.3.0 · Maimai-Win-Launcher</div>
+              <div class="card-sub" id="appVersionText">当前版本：v1.5.0 · Maimai-Win-Launcher</div>
             </div>
             <div class="sys-group">
               <button class="btn primary" id="btnCheckUpdate">检查更新</button>
@@ -1028,8 +1061,15 @@
       </section>
     </main>
 
+    <button class="panel-side-nav left" id="btnPanelPrevTab" title="上一页 (6号键 / A6 触屏)">
+      <svg viewBox="0 0 24 24"><path d="M16.5 4.5L6 12l10.5 7.5V4.5z"/></svg>
+    </button>
+    <button class="panel-side-nav right" id="btnPanelNextTab" title="下一页 (3号键 / A3 触屏)">
+      <svg viewBox="0 0 24 24"><path d="M7.5 4.5L18 12 7.5 19.5V4.5z"/></svg>
+    </button>
+
     <footer class="panel-foot">
-      <span>6/3 号键切页 · 8/5 号键或 D2/E2 触屏关闭 · 面板支持滑动</span>
+      <span>6/3 号键或左右箭头(A6/A3)翻页 · 8/5 号键或 D2/E2 触屏关闭</span>
       <div class="scroll-controls">
         <button class="scroll-mini" id="btnScrollUp">▲ 上滑</button>
         <button class="scroll-mini" id="btnScrollDown">▼ 下滑</button>

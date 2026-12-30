@@ -37,6 +37,8 @@
     wsTimer: null,
     wsGen: 0,
     wsRetry: 0,
+    lastPanelBtnTs: 0,
+    lastPanelTouchTs: 0,
   };
 
   async function verifyImageUrl(url) {
@@ -118,9 +120,17 @@
   }
   window.__setPanelTab = (tab) => switchTab(tab, { resetScroll: true });
 
+  function flashSideNav(id) {
+    const el = $(id);
+    if (!el) return;
+    el.classList.add("pressed");
+    setTimeout(() => el.classList.remove("pressed"), 170);
+  }
+
   function stepTab(delta) {
     const idx = TABS.indexOf(state.activeTab || "start");
     const next = TABS[(idx + delta + TABS.length) % TABS.length];
+    flashSideNav(delta < 0 ? "btnPanelPrevTab" : "btnPanelNextTab");
     switchTab(next);
   }
 
@@ -635,6 +645,8 @@
     document.querySelectorAll(".nav-pill").forEach((btn) => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
+    $("btnPanelPrevTab")?.addEventListener("click", () => stepTab(-1));
+    $("btnPanelNextTab")?.addEventListener("click", () => stepTab(1));
 
     $("btnClosePanel").addEventListener("click", () => {
       resetPowerConfirm();
@@ -1037,6 +1049,14 @@
     });
 
     // Settings
+    $("btnStartPractice")?.addEventListener("click", async () => {
+      try {
+        await api("/api/onboarding/practice", "POST");
+      } catch (e) {
+        showToast(e.message || "启动实操引导失败");
+      }
+    });
+
     $("btnReplayOnboarding")?.addEventListener("click", async () => {
       try {
         await api("/api/config", "PUT", { onboarding_completed: false });
@@ -1247,6 +1267,9 @@
 
   function handlePanelButton(action) {
     if (isTypingInField()) return;
+    const now = performance.now();
+    if (now - state.lastPanelBtnTs < 160) return;
+    state.lastPanelBtnTs = now;
     if (action === "top_left" || action === "home_close" || action === "back") {
       api("/api/panel/close", "POST").catch(() => {});
     } else if (action === "left") {
@@ -1263,18 +1286,21 @@
   function handlePanelTouch(msg) {
     const pressed = Array.isArray(msg.pressed) ? msg.pressed : [];
     if (!pressed.length) return;
+    const now = performance.now();
+    if (now - state.lastPanelTouchTs < 180) return;
     if (pressed.some((z) => z === "D2" || z === "E2" || z === "A8" || z === "A5")) {
+      state.lastPanelTouchTs = now;
       api("/api/panel/close", "POST").catch(() => {});
       return;
     }
-    if (pressed.includes("E8")) switchTab("start");
-    else if (pressed.includes("B8")) switchTab("windows");
-    else if (pressed.includes("B1")) switchTab("appearance");
-    else if (pressed.includes("B2")) switchTab("settings");
-    else if (pressed.includes("A6")) stepTab(-1);
-    else if (pressed.includes("A3")) stepTab(1);
-    else if (pressed.some((z) => z === "B7" || z === "A7")) scrollPanelBy(-220);
-    else if (pressed.some((z) => z === "B6" || z === "B5" || z === "B4" || z === "B3")) scrollPanelBy(220);
+    if (pressed.includes("E8")) { state.lastPanelTouchTs = now; switchTab("start"); }
+    else if (pressed.includes("B8")) { state.lastPanelTouchTs = now; switchTab("windows"); }
+    else if (pressed.includes("B1")) { state.lastPanelTouchTs = now; switchTab("appearance"); }
+    else if (pressed.includes("B2")) { state.lastPanelTouchTs = now; switchTab("settings"); }
+    else if (pressed.includes("A6")) { state.lastPanelTouchTs = now; stepTab(-1); }
+    else if (pressed.includes("A3")) { state.lastPanelTouchTs = now; stepTab(1); }
+    else if (pressed.some((z) => z === "B7" || z === "A7")) { state.lastPanelTouchTs = now; scrollPanelBy(-220); }
+    else if (pressed.some((z) => z === "B6" || z === "B5" || z === "B4" || z === "B3")) { state.lastPanelTouchTs = now; scrollPanelBy(220); }
   }
 
   function connectWS() {

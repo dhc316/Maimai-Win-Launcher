@@ -188,10 +188,80 @@
     E5: [528, 834], E6: [311, 745], E7: [222, 528], E8: [311, 311],
   };
 
+  // Home Page 2: 8 Curated Ring Quick Commands on B1..B8 (Center Game Hub stays fixed!)
+  const QUICK_COMMANDS = [
+    {
+      id: "quit",
+      name: "退出本软件",
+      confirmLabel: "确认退出?",
+      confirm: true,
+      color: "linear-gradient(135deg,#ff6f91,#e53e63)",
+      icon: `<svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`,
+    },
+    {
+      id: "gather",
+      name: "窗口归位",
+      confirm: false,
+      color: "linear-gradient(135deg,#47c2ff,#2979ff)",
+      icon: `<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>`,
+    },
+    {
+      id: "show_desktop",
+      name: "显示桌面",
+      confirm: false,
+      color: "linear-gradient(135deg,#4be6c8,#1ca999)",
+      icon: `<svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>`,
+    },
+    {
+      id: "mute",
+      name: "静音切换",
+      confirm: false,
+      color: "linear-gradient(135deg,#8d84ff,#5b54e8)",
+      icon: `<svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`,
+    },
+    {
+      id: "recover",
+      name: "紧急恢复",
+      confirmLabel: "确认恢复?",
+      confirm: true,
+      color: "linear-gradient(135deg,#ffb84d,#f07a24)",
+      icon: `<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/></svg>`,
+    },
+    {
+      id: "lock",
+      name: "锁定屏幕",
+      confirm: false,
+      color: "linear-gradient(135deg,#66a6ff,#4368e8)",
+      icon: `<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`,
+    },
+    {
+      id: "restart",
+      name: "重启电脑",
+      confirmLabel: "确认重启?",
+      confirm: true,
+      color: "linear-gradient(135deg,#ff944d,#e8522e)",
+      icon: `<svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`,
+    },
+    {
+      id: "shutdown",
+      name: "关闭电脑",
+      confirmLabel: "确认关机?",
+      confirm: true,
+      color: "linear-gradient(135deg,#ff5f6d,#c9243f)",
+      icon: `<svg viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>`,
+    },
+  ];
+
   const HOME_ZONE_TO_SLOT = Object.fromEntries(HOME_TOUCH_SLOTS.map((s, idx) => [s.zone, idx]));
 
   const state = {
     page: "home",
+    homeSubPage: 0, // 0 = Desktop Apps ring, 1 = Quick Commands ring
+    homeFlipping: false,
+    armedCmd: { id: null, timer: null },
+    selectedCmdIdx: 0,
+    practiceActive: false,
+    practiceStep: 0,
     onboardingStep: 0,
     onboardingActive: false,
     onboardingBusy: false,
@@ -369,6 +439,8 @@
   const RING_FX_COORDS = {
     "#btnCarouselPrev": [127, 694, "#4ed0fc"],
     "#btnCarouselNext": [929, 694, "#4ed0fc"],
+    "#btnHomePagePrev": [116, 684, "#4ed0fc"],
+    "#btnHomePageNext": [940, 684, "#4ed0fc"],
     "#btnHomeMenu": [344, 972, "#4ed0fc"],
     "#btnBackHome": [344, 972, "#4ed0fc"],
     "#btnGoSelect": [712, 972, "#ff8b5c"],
@@ -412,8 +484,107 @@
     }
     if (state.page === "select") renderCarousel();
     if (state.page === "onboard") renderOnboardingStep();
+    if (state.practiceActive) {
+      if (state.practiceStep === 2 && state.page === "select") {
+        advancePracticeTour(3);
+      } else if (state.practiceStep === 3 && state.page === "home") {
+        completePracticeTour();
+      } else {
+        renderPracticeTour();
+      }
+    }
   }
   window.__setDesktopPage = setPage;
+
+  // ===== Live Non-Blocking Post-Onboarding Interactive Practice Tour =====
+  const PRACTICE_STEPS = [
+    {
+      badge: "实操引导 1/4",
+      hint: "支持外键、内屏触控或点击 · 随时可点右侧跳过",
+      text: "按 3 号键 / 6 号键（或轻触左右蓝箭头）翻到「快捷指令」页",
+      targets: ["#btnHomePagePrev", "#btnHomePageNext"],
+    },
+    {
+      badge: "实操引导 2/4",
+      hint: "这里可以一键退出本软件、关机、重启或归位窗口",
+      text: "已进入快捷指令页！再按一次 3 / 6 号键翻回「桌面软件」页",
+      targets: ["#btnHomePagePrev", "#btnHomePageNext"],
+    },
+    {
+      badge: "实操引导 3/4",
+      hint: "中心游戏库在主页翻页时始终保持不动",
+      text: "轻触正中「游戏库（C1·C2）」或按 4 号键（开始）进入选游戏页",
+      targets: ["#maiCenterHub", "#btnGoSelect"],
+    },
+    {
+      badge: "实操引导 4/4",
+      hint: "选游戏页用 6/3 号键切换、4 号键启动",
+      text: "按 5 号键（返回）回到主页即可完成引导，随时按 5 号键打开系统菜单",
+      targets: ["#btnBackHome"],
+    },
+  ];
+
+  function clearPracticeHighlights() {
+    document.querySelectorAll(".practice-pulse").forEach((el) => el.classList.remove("practice-pulse"));
+  }
+
+  function renderPracticeTour() {
+    const banner = $("practiceBanner");
+    clearPracticeHighlights();
+    if (!state.practiceActive || state.page === "onboard") {
+      banner?.classList.add("hidden");
+      return;
+    }
+    const cfg = PRACTICE_STEPS[state.practiceStep];
+    if (!cfg) {
+      banner?.classList.add("hidden");
+      return;
+    }
+    banner?.classList.remove("hidden");
+    if ($("practiceStepBadge")) $("practiceStepBadge").textContent = cfg.badge;
+    if ($("practiceSubHint")) $("practiceSubHint").textContent = cfg.hint;
+    if ($("practiceText")) $("practiceText").textContent = cfg.text;
+    cfg.targets.forEach((sel) => {
+      document.querySelector(sel)?.classList.add("practice-pulse");
+    });
+  }
+
+  function startPracticeTour() {
+    state.practiceActive = true;
+    state.practiceStep = 0;
+    if (state.page !== "home") setPage("home");
+    if (state.homeSubPage !== 0) {
+      state.homeSubPage = 0;
+      state.homeGridSig = "";
+      renderHomeGrid();
+    }
+    renderPracticeTour();
+  }
+
+  function advancePracticeTour(nextStep) {
+    state.practiceStep = nextStep;
+    spawnBurst(528, 220, "#65f2df");
+    renderPracticeTour();
+  }
+
+  function stopPracticeTour(skipped = false) {
+    state.practiceActive = false;
+    state.practiceStep = 0;
+    clearPracticeHighlights();
+    $("practiceBanner")?.classList.add("hidden");
+    if (skipped) showToast("已跳过实操引导，随时可在「菜单 → 系统设置」重看");
+  }
+
+  function completePracticeTour() {
+    state.practiceActive = false;
+    state.practiceStep = 0;
+    clearPracticeHighlights();
+    $("practiceBanner")?.classList.add("hidden");
+    spawnBurst(360, 360, "#65f2df");
+    spawnBurst(696, 360, "#ff99c0");
+    spawnBurst(528, 528, "#eaabff");
+    showToast("✦ 实操引导完成！祝游玩愉快");
+  }
 
   function renderOnboardingStep() {
     const step = state.onboardingStep;
@@ -435,11 +606,11 @@
       body.innerHTML = `
         <div class="ob-tips-grid">
           <div class="ob-tip-item"><span class="ob-key-cap pink">8号键 / A8</span><span class="ob-tip-text">关闭当前运行的软件或菜单</span></div>
-          <div class="ob-tip-item"><span class="ob-key-cap mint">1号键 / A1</span><span class="ob-tip-text">打开主页选中的工具软件</span></div>
-          <div class="ob-tip-item"><span class="ob-key-cap">6·3号键 / A6·A3</span><span class="ob-tip-text">左右切换软件、游戏或菜单页</span></div>
+          <div class="ob-tip-item"><span class="ob-key-cap mint">1号键 / A1</span><span class="ob-tip-text">打开选中软件 / 执行快捷指令</span></div>
+          <div class="ob-tip-item"><span class="ob-key-cap">6·3号键 / A6·A3</span><span class="ob-tip-text">主页翻到快捷指令(退出/关机/重启) · 切游戏/菜单页</span></div>
           <div class="ob-tip-item"><span class="ob-key-cap coral">4号键 / A4</span><span class="ob-tip-text">确认操作 / 启动选中的游戏</span></div>
           <div class="ob-tip-item"><span class="ob-key-cap">5号键 / A5</span><span class="ob-tip-text">打开系统菜单 / 返回上一页</span></div>
-          <div class="ob-tip-item"><span class="ob-key-cap coral">C1·C2 中心</span><span class="ob-tip-text">轻触正中八边形直达游戏库</span></div>
+          <div class="ob-tip-item"><span class="ob-key-cap coral">C1·C2 中心</span><span class="ob-tip-text">轻触正中八边形直达游戏库（翻页不动）</span></div>
         </div>`;
       hint.textContent = "按蓝键（5号键 / A5）跳过，按橙红键（4号键 / A4）下一步";
       blueTxt.textContent = "跳过引导";
@@ -472,29 +643,29 @@
       redTxt.textContent = "开启自启";
     } else {
       title.textContent = "基础配置已完成";
-      desc.textContent = "已为你开启机台外键防误打字拦截；启动任意游戏前会自动释放 COM 触摸串口，不会抢占游戏端口。";
+      desc.textContent = "接下来可以花 15 秒亲手试一遍主页翻页（快捷指令）和进游戏库，也可以直接跳过进入桌面。";
       const ts = state.lastStatus?.touch_sensor || {};
       const touchDesc = ts.connected ? `${ts.port} 已连接` : `${ts.port || "COM3"} 待机`;
       body.innerHTML = `
         <div class="ob-tips-grid">
-          <div class="ob-tip-item"><span class="ob-key-cap mint">触屏</span><span class="ob-tip-text">${escapeHtml(touchDesc)} · 游戏前自动释放</span></div>
-          <div class="ob-tip-item"><span class="ob-key-cap">外键</span><span class="ob-tip-text">防记事本误打字拦截已开启</span></div>
+          <div class="ob-tip-item"><span class="ob-key-cap mint">快捷指令</span><span class="ob-tip-text">主页 6/3 号键翻转直达退出/关机/重启</span></div>
+          <div class="ob-tip-item"><span class="ob-key-cap">触屏</span><span class="ob-tip-text">${escapeHtml(touchDesc)} · 游戏前自动释放</span></div>
         </div>`;
-      hint.textContent = "蓝键 = 打开菜单继续细调 ｜ 橙红键 = 立即进入桌面";
-      blueTxt.textContent = "打开菜单";
-      redTxt.textContent = "开始使用";
+      hint.textContent = "蓝键 = 跳过实操直接进入 ｜ 橙红键 = 开始 15 秒实操体验";
+      blueTxt.textContent = "直接进入";
+      redTxt.textContent = "实操体验";
     }
   }
 
-  async function finishOnboarding(openPanelAfter = false) {
+  async function finishOnboarding(startPractice = false) {
     if (state.onboardingBusy) return;
     state.onboardingBusy = true;
     try {
       await api("/api/config", "PUT", { onboarding_completed: true });
       state.onboardingActive = false;
       setPage("home");
-      if (openPanelAfter) {
-        api("/api/panel/open", "POST", { tab: "start" }).catch(() => {});
+      if (startPractice) {
+        startPracticeTour();
       }
     } catch (e) {
       showToast(e.message || "保存引导完成状态失败，请重试");
@@ -564,7 +735,7 @@
       }
       return;
     }
-    await finishOnboarding(choice === "blue");
+    await finishOnboarding(choice === "red");
   }
 
   function updateClock() {
@@ -815,9 +986,166 @@
     }
   }
 
-  function renderHomeGrid() {
+  function resetArmedCmd() {
+    clearTimeout(state.armedCmd.timer);
+    state.armedCmd.id = null;
+    state.armedCmd.timer = null;
+    document.querySelectorAll("#homeAppGrid .mai-zone-tile.is-cmd.armed").forEach((el) => {
+      el.classList.remove("armed");
+      const cmd = QUICK_COMMANDS.find((c) => c.id === el.dataset.cmdId);
+      const nameEl = el.querySelector(".dx-tile-name");
+      if (cmd && nameEl) nameEl.textContent = cmd.name;
+    });
+  }
+
+  function selectCmdSlot(idx, withBurst = false) {
+    if (idx < 0 || idx >= QUICK_COMMANDS.length) return;
+    state.selectedCmdIdx = idx;
+    document.querySelectorAll("#homeAppGrid .mai-zone-tile[data-cmd-idx]").forEach((el) => {
+      el.classList.toggle("selected", Number(el.dataset.cmdIdx) === idx);
+    });
+    if (withBurst) {
+      const slot = HOME_TOUCH_SLOTS[idx];
+      if (slot) spawnBurst(slot.cx, slot.cy, "#ff99c0");
+    }
+  }
+
+  async function executeQuickCommand(cmd, idx = null) {
+    if (!cmd) return;
+    if (idx !== null) selectCmdSlot(idx, false);
+    if (cmd.confirm && state.armedCmd.id !== cmd.id) {
+      resetArmedCmd();
+      state.armedCmd.id = cmd.id;
+      const tile = document.querySelector(`#homeAppGrid .mai-zone-tile[data-cmd-id="${cmd.id}"]`);
+      if (tile) {
+        tile.classList.add("armed");
+        const nameEl = tile.querySelector(".dx-tile-name");
+        if (nameEl) nameEl.textContent = cmd.confirmLabel || "确认执行?";
+      }
+      showToast(`再次点击「${cmd.name}」或按 1 号键确认执行`);
+      state.armedCmd.timer = setTimeout(resetArmedCmd, 4000);
+      return;
+    }
+    resetArmedCmd();
+    const slot = HOME_TOUCH_SLOTS[idx ?? QUICK_COMMANDS.findIndex((c) => c.id === cmd.id)];
+    if (slot) spawnBurst(slot.cx, slot.cy, "#ff99c0");
+    try {
+      if (cmd.id === "quit") {
+        showToast("正在安全还原桌面并退出本软件...");
+        await api("/api/app/quit", "POST");
+      } else if (cmd.id === "gather") {
+        const z = state.lastStatus?.work_area_zone || "circle_4_3";
+        await api("/api/actions/gather", "POST", { zone: z === "top" ? "circle_4_3" : z, tile: false, only_occluded: false });
+        showToast("已将所有窗口归位到圆屏安全区");
+      } else if (cmd.id === "show_desktop") {
+        await api("/api/actions/show-desktop", "POST");
+        showToast("已最小化全部窗口并显示桌面");
+      } else if (cmd.id === "mute") {
+        await api("/api/system/volume", "POST", { action: "mute" });
+        showToast("已切换系统静音状态");
+      } else if (cmd.id === "recover") {
+        await api("/api/actions/emergency-recover", "POST");
+        showToast("已恢复 Windows 原生任务栏与工作区");
+      } else if (cmd.id === "lock") {
+        await api("/api/system/power", "POST", { action: "lock", confirm: true });
+      } else if (cmd.id === "restart") {
+        showToast("正在重启电脑...");
+        await api("/api/system/power", "POST", { action: "restart", confirm: true });
+      } else if (cmd.id === "shutdown") {
+        showToast("正在关闭电脑...");
+        await api("/api/system/power", "POST", { action: "shutdown", confirm: true });
+      }
+    } catch (e) {
+      showToast(e.message || `${cmd.name} 执行失败`);
+    }
+  }
+
+  function updateHomeSubPageChrome() {
+    const isCmd = state.homeSubPage === 1;
+    const pill = $("homePagePill");
+    if (pill) pill.classList.toggle("is-cmd", isCmd);
+    $("homeDot0")?.classList.toggle("active", !isCmd);
+    $("homeDot1")?.classList.toggle("active", isCmd);
+    if ($("homePageLabel")) $("homePageLabel").textContent = isCmd ? "快捷指令" : "桌面软件";
+    if ($("homeTopLeftText")) $("homeTopLeftText").textContent = isCmd ? "返回软件" : "关闭软件";
+    if ($("homeTopRightText")) $("homeTopRightText").textContent = isCmd ? "执行指令" : "打开软件";
+  }
+
+  function flipHomeSubPage(dir = 1) {
+    if (state.homeFlipping) return;
+    state.homeFlipping = true;
+    resetArmedCmd();
+    const outCls = dir >= 0 ? "flip-out-next" : "flip-out-prev";
+    const inCls = dir >= 0 ? "flip-in-next" : "flip-in-prev";
+
+    // Center Game Hub stays 100% stationary, emitting only a subtle PRiSM axis glow!
+    const hub = $("maiCenterHub");
+    if (hub) {
+      hub.classList.remove("hub-flip-pulse");
+      void hub.offsetWidth;
+      hub.classList.add("hub-flip-pulse");
+    }
+
+    const oldTiles = document.querySelectorAll("#homeAppGrid .mai-zone-tile");
+    oldTiles.forEach((t) => {
+      t.classList.remove("tile-enter", "flip-in-next", "flip-in-prev");
+      t.classList.add(outCls);
+    });
+
+    setTimeout(() => {
+      state.homeSubPage = state.homeSubPage === 0 ? 1 : 0;
+      state.homeGridSig = "";
+      renderHomeGrid(inCls);
+      state.homeFlipping = false;
+      if (state.practiceActive) {
+        if (state.practiceStep === 0 && state.homeSubPage === 1) {
+          advancePracticeTour(1);
+        } else if (state.practiceStep === 1 && state.homeSubPage === 0) {
+          advancePracticeTour(2);
+        }
+      }
+    }, 190);
+  }
+
+  function renderHomeGrid(animClass = "tile-enter") {
     const grid = $("homeAppGrid");
-    // B1..B8 first, then E1..E8 overflow; Center C (C1+C2) is dedicated to Games!
+    updateCenterHub();
+    updateHomeSubPageChrome();
+
+    if (state.homeSubPage === 1) {
+      const sig = "cmd_ring";
+      if (sig === state.homeGridSig && grid.querySelectorAll(".mai-zone-tile.is-cmd").length === QUICK_COMMANDS.length) {
+        return;
+      }
+      state.homeGridSig = sig;
+      grid.querySelectorAll(".mai-zone-tile").forEach((el) => el.remove());
+
+      const tilesHtml = [];
+      for (let i = 0; i < QUICK_COMMANDS.length; i++) {
+        const slot = HOME_TOUCH_SLOTS[i]; // B1..B8 exact maimai lotus petals
+        const cmd = QUICK_COMMANDS[i];
+        const posStyle = `left:${slot.left}px;top:${slot.top}px;width:${slot.w}px;height:${slot.h}px;--i:${i};`;
+        const contentPos = `left:${slot.localCx.toFixed(1)}px;top:${slot.localCy.toFixed(1)}px;`;
+        const pathD = roundedPolygonPath(slot.localPts, 10);
+        const rimD = roundedPolygonPath(insetPolygon(slot.localPts, 4.5), 7);
+        const shapeSvg = `<svg class="mai-tile-shape" viewBox="0 0 ${slot.w} ${slot.h}" aria-hidden="true"><path class="tile-bg" d="${pathD}"/><path class="tile-rim" d="${rimD}"/></svg>`;
+        const isSel = i === state.selectedCmdIdx ? " selected" : "";
+        const isArmed = state.armedCmd.id === cmd.id ? " armed" : "";
+        const label = isArmed ? (cmd.confirmLabel || "确认执行?") : cmd.name;
+        tilesHtml.push(`
+          <button class="mai-zone-tile is-cmd ${animClass}${isSel}${isArmed}" style="${posStyle}" data-cmd-idx="${i}" data-cmd-id="${cmd.id}" data-zone="${slot.zone}" title="${slot.zone} · ${cmd.name}">
+            ${shapeSvg}
+            <div class="mai-tile-content" style="${contentPos}">
+              <div class="cmd-tile-icon" style="background:${cmd.color};">${cmd.icon}</div>
+              <div class="dx-tile-name">${escapeHtml(label)}</div>
+            </div>
+          </button>`);
+      }
+      grid.insertAdjacentHTML("beforeend", tilesHtml.join(""));
+      return;
+    }
+
+    // Page 0: Desktop Apps — B1..B8 first, then E1..E8 overflow; Center C (C1+C2) is dedicated to Games!
     const shown = (state.apps || []).slice(0, HOME_TOUCH_SLOTS.length).map((a) => ({
       kind: "app",
       id: a.id,
@@ -828,9 +1156,7 @@
     state.homeItems = shown;
     if (state.selectedHomeIdx >= shown.length) state.selectedHomeIdx = Math.max(0, shown.length - 1);
 
-    updateCenterHub();
-
-    const sig = JSON.stringify([shown, state.iconVersion]);
+    const sig = JSON.stringify(["app_ring", shown, state.iconVersion]);
     if (sig === state.homeGridSig && grid.querySelectorAll(".mai-zone-tile").length > 0) {
       return;
     }
@@ -859,7 +1185,7 @@
         const iconUrl = resolveAppIconUrl(item);
         const initial = escapeHtml((item.name || "A").slice(0, 1));
         tilesHtml.push(`
-          <button class="mai-zone-tile${ringCls} tile-enter${isSel}" style="${posStyle}" data-slot-idx="${i}" data-zone="${slot.zone}" data-id="${escapeHtml(item.id)}" title="${slot.zone} · ${escapeHtml(item.path)}">
+          <button class="mai-zone-tile${ringCls} ${animClass}${isSel}" style="${posStyle}" data-slot-idx="${i}" data-zone="${slot.zone}" data-id="${escapeHtml(item.id)}" title="${slot.zone} · ${escapeHtml(item.path)}">
             ${shapeSvg}
             <div class="mai-tile-content" style="${contentPos}">
               <div class="dx-tile-icon" data-fallback-letter="${initial}">
@@ -871,7 +1197,7 @@
       } else if (i === shown.length) {
         // Next available slot inside the active ring shows a crisp "+" add button on matching white backdrop
         tilesHtml.push(`
-          <button class="mai-zone-tile${ringCls} add-tile tile-enter" style="${posStyle}" id="btnHomeAddTile" data-zone="${slot.zone}" title="${slot.zone} · 添加软件">
+          <button class="mai-zone-tile${ringCls} add-tile ${animClass}" style="${posStyle}" id="btnHomeAddTile" data-zone="${slot.zone}" title="${slot.zone} · 添加软件">
             ${shapeSvg}
             <div class="mai-tile-content" style="${contentPos}">
               <div class="dx-tile-icon fallback-badge">+</div>
@@ -881,7 +1207,7 @@
       } else {
         // Remaining slots of the currently revealed ring render clean empty frosted white backdrops for full symmetry
         tilesHtml.push(`
-          <button class="mai-zone-tile${ringCls} empty-backdrop tile-enter" style="${posStyle}" data-add-slot="1" data-zone="${slot.zone}" title="${slot.zone} · 空槽位（点击添加软件）">
+          <button class="mai-zone-tile${ringCls} empty-backdrop ${animClass}" style="${posStyle}" data-add-slot="1" data-zone="${slot.zone}" title="${slot.zone} · 空槽位（点击添加软件）">
             <svg class="mai-tile-shape" viewBox="0 0 ${slot.w} ${slot.h}" aria-hidden="true"><path class="tile-bg" d="${pathD}"/></svg>
           </button>`);
       }
@@ -1074,19 +1400,37 @@
         flashButton("#btnHomeMenu");
         api("/api/panel/open", "POST", { tab: "start" });
       } else if (action === "left") {
-        if (state.homeItems.length) {
+        flashButton("#btnHomePagePrev");
+        flipHomeSubPage(-1);
+      } else if (action === "right") {
+        flashButton("#btnHomePageNext");
+        flipHomeSubPage(1);
+      } else if (action === "upper_left") {
+        if (state.homeSubPage === 1) {
+          selectCmdSlot((state.selectedCmdIdx - 1 + QUICK_COMMANDS.length) % QUICK_COMMANDS.length, true);
+        } else if (state.homeItems.length) {
           selectHomeSlot((state.selectedHomeIdx - 1 + state.homeItems.length) % state.homeItems.length, true);
         }
-      } else if (action === "right") {
-        if (state.homeItems.length) {
+      } else if (action === "upper_right") {
+        if (state.homeSubPage === 1) {
+          selectCmdSlot((state.selectedCmdIdx + 1) % QUICK_COMMANDS.length, true);
+        } else if (state.homeItems.length) {
           selectHomeSlot((state.selectedHomeIdx + 1) % state.homeItems.length, true);
         }
       } else if (action === "home_close" || action === "top_left") {
         flashButton("#btnHomeCloseApp");
-        closeCurrentHomeApp();
+        if (state.homeSubPage === 1) {
+          flipHomeSubPage(-1);
+        } else {
+          closeCurrentHomeApp();
+        }
       } else if (action === "home_open" || action === "top_right") {
         flashButton("#btnHomeLaunchApp");
-        launchHomeItem(state.homeItems[state.selectedHomeIdx]);
+        if (state.homeSubPage === 1) {
+          executeQuickCommand(QUICK_COMMANDS[state.selectedCmdIdx], state.selectedCmdIdx);
+        } else {
+          launchHomeItem(state.homeItems[state.selectedHomeIdx]);
+        }
       }
     }
   }
@@ -1126,7 +1470,27 @@
     }
 
     if (state.page === "home") {
-      // Check mapped B1..B8, E-corners (E2/E4/E6/E8), and E-edges (E1/E3/E5/E7) within currently revealed rings
+      if (state.homeSubPage === 1) {
+        // Page 2 (Quick Commands): B1..B8 touch directly selects & triggers (with 2-tap confirm for dangerous cmds)
+        for (const z of pressed) {
+          if (z in HOME_ZONE_TO_SLOT) {
+            const idx = HOME_ZONE_TO_SLOT[z];
+            if (idx < QUICK_COMMANDS.length && now - state.lastTouchActionTs >= 200) {
+              state.lastTouchActionTs = now;
+              executeQuickCommand(QUICK_COMMANDS[idx], idx);
+              return;
+            }
+          }
+        }
+        if (now - state.lastTouchActionTs < 240) return;
+        if (pressed.includes("C1") || pressed.includes("C2")) {
+          state.lastTouchActionTs = now;
+          setPage("select");
+        }
+        return;
+      }
+
+      // Page 1 (Desktop Apps): Check mapped B1..B8, E-corners (E2/E4/E6/E8), and E-edges (E1/E3/E5/E7)
       const visibleCount = getVisibleSlotCount(state.homeItems.length);
       for (const z of pressed) {
         if (z in HOME_ZONE_TO_SLOT) {
@@ -1275,6 +1639,10 @@
           handleTouchEvent(msg);
           return;
         }
+        if (msg.type === "start_practice_tour") {
+          startPracticeTour();
+          return;
+        }
         if (msg.status) renderStatus(msg.status);
       } catch (e) {}
     };
@@ -1301,12 +1669,24 @@
 
     $("btnHomeCloseApp").addEventListener("click", () => {
       flashButton("#btnHomeCloseApp");
-      closeCurrentHomeApp();
+      if (state.homeSubPage === 1) flipHomeSubPage(-1);
+      else closeCurrentHomeApp();
     });
     $("btnHomeLaunchApp").addEventListener("click", () => {
       flashButton("#btnHomeLaunchApp");
-      launchHomeItem(state.homeItems[state.selectedHomeIdx]);
+      if (state.homeSubPage === 1) executeQuickCommand(QUICK_COMMANDS[state.selectedCmdIdx], state.selectedCmdIdx);
+      else launchHomeItem(state.homeItems[state.selectedHomeIdx]);
     });
+    $("btnHomePagePrev")?.addEventListener("click", () => {
+      flashButton("#btnHomePagePrev");
+      flipHomeSubPage(-1);
+    });
+    $("btnHomePageNext")?.addEventListener("click", () => {
+      flashButton("#btnHomePageNext");
+      flipHomeSubPage(1);
+    });
+    $("homePagePill")?.addEventListener("click", () => flipHomeSubPage(1));
+    $("btnSkipPractice")?.addEventListener("click", () => stopPracticeTour(true));
     $("btnHomeMenu").addEventListener("click", () => {
       flashButton("#btnHomeMenu");
       api("/api/panel/open", "POST", { tab: "start" });
@@ -1321,6 +1701,12 @@
     });
 
     $("homeAppGrid").addEventListener("click", async (ev) => {
+      const cmdTile = ev.target.closest("button[data-cmd-idx]");
+      if (cmdTile) {
+        const idx = Number(cmdTile.dataset.cmdIdx);
+        await executeQuickCommand(QUICK_COMMANDS[idx], idx);
+        return;
+      }
       if (ev.target.closest("#btnHomeAddTile") || ev.target.closest("[data-add-slot]")) {
         await api("/api/panel/open", "POST", { tab: "start" });
         return;
@@ -1424,6 +1810,8 @@
     const DEFAULT_LOCAL_KEY_MAP = {
       q: "home_close",
       w: "home_open",
+      a: "upper_left",
+      e: "upper_right",
       z: "left",
       d: "right",
       x: "back",
