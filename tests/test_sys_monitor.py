@@ -1,9 +1,10 @@
+import ctypes as ct
 import sys
 import unittest
 from threading import Event, Thread
-from unittest.mock import Mock
+from unittest.mock import Mock, call, patch
 
-from backend.sys_monitor import SystemMonitor, _network_type, _WindowsSampler
+from backend.sys_monitor import SystemMonitor, _Adapter, _network_type, _WindowsSampler
 
 
 GIB = 1024 ** 3
@@ -73,6 +74,58 @@ class SystemMonitorTests(unittest.TestCase):
         self.assertEqual(native._read_network(), "WLAN")
         native._interface.side_effect = OSError
         self.assertEqual(native._read_network(), "Offline")
+
+    def test_network_worker_recovers_after_unexpected_exception(self):
+        native = _WindowsSampler.__new__(_WindowsSampler)
+        native._kind = "LAN"
+        native._requested = Mock()
+        native._requested.wait.side_effect = [True, True, False]
+        native._read_network = Mock(side_effect=[RuntimeError("transient"), "WLAN"])
+        with patch("backend.sys_monitor.sleep") as sleep:
+            native._poll_network()
+        self.assertEqual(sleep.call_args_list, [call(1.9), call(2.0), call(1.9)])
+        self.assertEqual(native._kind, "WLAN")
+
+    def test_adapter_buffer_retries_and_hard_cap(self):
+        native = _WindowsSampler.__new__(_WindowsSampler)
+        sizes = []
+
+        def overflow(family, flags, reserved, buf, size):
+            sizes.append(len(buf))
+            size._obj.value *= 2
+            return 111
+
+        native._adapters = overflow
+        self.assertIsNone(native._interface())
+        self.assertEqual(sizes, [kb * 1024 for kb in (15, 30, 60, 120)])
+
+        def oversize(family, flags, reserved, buf, size):
+            size._obj.value = 256 * 1024 + 1
+            return 111
+
+        native._adapters = Mock(side_effect=oversize)
+        self.assertIsNone(native._interface())
+        native._adapters.assert_called_once()
+
+    def test_interface_skips_loopback_tunnels_and_missing_macs(self):
+        native = _WindowsSampler.__new__(_WindowsSampler)
+        adapters = [_Adapter(kind=kind, status=1, unicast=1, address_length=length)
+                    for kind, length in [(24, 6), (131, 6), (6, 0), (6, 6), (71, 6)]]
+        for adapter, following in zip(adapters, adapters[1:]):
+            adapter.next = ct.pointer(following)
+        for i in (0, 1, 4):
+            adapters[i].address[0] = 2
+
+        def fill(family, flags, reserved, buf, size):
+            ct.memmove(buf, ct.byref(adapters[0]), ct.sizeof(_Adapter))
+            return 0
+
+        native._adapters = fill
+        self.assertEqual(native._interface(), "WLAN")
+        adapters[-1].status = 2
+        self.assertIsNone(native._interface())
+        adapters[3].address[0] = 2
+        self.assertEqual(native._interface(), "LAN")
 
     def test_two_second_ttl_and_copy_isolation(self):
         data = self.monitor.snapshot()

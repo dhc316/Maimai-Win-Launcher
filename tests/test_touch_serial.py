@@ -176,10 +176,10 @@ class ListenerTests(unittest.TestCase):
         self.ports.put(transport)
         return transport
 
-    def start(self, config=None, factory=None, settle=0.0):
+    def start(self, config=None, factory=None, settle=0.0, *, baseline_first_frame=False):
         self.listener = serial.TouchSerialListener(
             transport_factory=factory or self.factory, settle_delay=settle,
-            retry_interval=0.02, clock=lambda: self.now)
+            retry_interval=0.02, clock=lambda: self.now, baseline_first_frame=baseline_first_frame)
         self.addCleanup(self.listener.stop)
         self.listener.start(config or {}, lambda: self.emit, self.events.append)
 
@@ -216,6 +216,36 @@ class ListenerTests(unittest.TestCase):
         self.assertEqual(len(self.events), 2)
         self.listener.stop()
         self.assertFalse(second.is_open)
+
+    def test_same_port_reopen_baselines_first_complete_frame_only(self):
+        self.start()
+        self.next_port().feed(packet(1))
+        self.assertEqual(self.events.pop()["pressed"], ["A1"])
+        self.assertTrue(self.listener.release_sync(reason="game launch"))
+        self.listener.resume()
+        port = self.next_port()
+        held = packet(1 | (1 << 33))
+        port.feed(b"noise" + held[:4])
+        port.feed(b"")
+        port.feed(held[4:] + held)
+        self.assertEqual(self.events, [])
+        self.assertEqual(self.listener.get_status()["active_zones"], ["A1", "E8"])
+        port.feed(packet(1))
+        self.assertEqual(self.events.pop()["released"], ["E8"])
+        self.now += 0.04
+        port.feed(held)
+        self.assertEqual(self.events.pop()["pressed"], ["E8"])
+
+    def test_launcher_baseline_on_first_open_and_timeout_recovery(self):
+        self.start(baseline_first_frame=True)
+        first = self.next_port()
+        first.feed(packet(1) + packet(3))
+        self.assertEqual(self.events.pop()["pressed"], ["A2"])
+        self.now += 6
+        recovered = self.next_port()
+        recovered.feed(packet(3))
+        self.assertEqual(self.events, [])
+        self.assertEqual(self.listener.get_status()["active_zones"], ["A1", "A2"])
 
     def test_fragment_expiry_and_silent_device_reconnect(self):
         self.start()

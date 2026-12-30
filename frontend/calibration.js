@@ -22,7 +22,36 @@
       opts.body = JSON.stringify(body);
     }
     const res = await fetch(path, opts);
-    return res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    return data;
+  }
+
+  function showCalibError(msg) {
+    const el = $("calibError");
+    if (!el) return;
+    if (!msg) {
+      el.textContent = "";
+      el.classList.add("hidden");
+    } else {
+      el.textContent = msg;
+      el.classList.remove("hidden");
+    }
+  }
+
+  function clampGeom() {
+    const W = geom.screen_w || 1080;
+    const H = geom.screen_h || 1920;
+    geom.top_x = Math.max(0, Math.min(W - 200, geom.top_x));
+    geom.top_w = Math.max(200, Math.min(W - geom.top_x, geom.top_w));
+    geom.top_y = Math.max(0, Math.min(Math.min(300, H - 160), geom.top_y));
+    geom.top_h = Math.max(160, Math.min(Math.min(900, H - geom.top_y), geom.top_h));
+    geom.dock_h = Math.max(36, Math.min(geom.top_h - 40, geom.dock_h));
+    const maxR = Math.floor(Math.min(W, H) / 2);
+    geom.r = Math.max(150, Math.min(maxR, geom.r));
+    geom.cx = Math.max(geom.r, Math.min(W - geom.r, geom.cx));
+    geom.cy = Math.max(geom.r, Math.min(H - geom.r, geom.cy));
+    geom.margin = Math.max(0, Math.min(Math.min(120, geom.r - 40), geom.margin));
   }
 
   function computeInscribed() {
@@ -120,18 +149,17 @@
   }
 
   function applyDelta(key, delta) {
+    showCalibError("");
     geom[key] += delta;
-    geom.top_h = Math.max(160, Math.min(900, geom.top_h));
-    geom.top_y = Math.max(0, Math.min(300, geom.top_y));
-    geom.dock_h = Math.max(36, Math.min(geom.top_h - 80, geom.dock_h));
-    geom.r = Math.max(150, Math.min(900, geom.r));
-    geom.margin = Math.max(0, Math.min(120, geom.margin));
+    clampGeom();
     render();
   }
 
   async function init() {
     try {
       const cfg = await api("/api/config");
+      if (cfg.screen?.width) geom.screen_w = cfg.screen.width;
+      if (cfg.screen?.height) geom.screen_h = cfg.screen.height;
       geom.top_x = cfg.top_zone.x;
       geom.top_y = cfg.top_zone.y;
       geom.top_w = cfg.top_zone.width;
@@ -141,7 +169,10 @@
       geom.cy = cfg.bottom_circle.cy;
       geom.r = cfg.bottom_circle.radius;
       geom.margin = cfg.bottom_circle.margin;
-    } catch (e) {}
+      clampGeom();
+    } catch (e) {
+      showCalibError(`读取当前配置失败：${e.message || e}`);
+    }
     render();
 
     document.querySelectorAll("button[data-key]").forEach((btn) => {
@@ -149,22 +180,36 @@
     });
     $("btnToggleBg").addEventListener("click", () => document.body.classList.toggle("light-bg"));
     $("btnReset").addEventListener("click", () => {
+      showCalibError("");
       Object.assign(geom, {
-        top_x: 0, top_y: 0, top_w: 1080, top_h: 450, dock_h: 56, cx: 540, cy: 1380, r: 540, margin: 16,
+        top_x: 0, top_y: 0, top_w: geom.screen_w, top_h: 450, dock_h: 56,
+        cx: Math.floor(geom.screen_w / 2), cy: geom.screen_h - Math.floor(geom.screen_w / 2),
+        r: Math.floor(geom.screen_w / 2), margin: 16,
       });
+      clampGeom();
       render();
     });
-    $("btnCancel").addEventListener("click", () => api("/api/calibration/close", "POST"));
+    $("btnCancel").addEventListener("click", () => api("/api/calibration/close", "POST").catch(() => {}));
     $("btnSave").addEventListener("click", async () => {
-      await api("/api/config", "PUT", {
-        top_zone: { x: geom.top_x, y: geom.top_y, width: geom.top_w, height: geom.top_h },
-        dock_bar: { height: geom.dock_h },
-        bottom_circle: { cx: geom.cx, cy: geom.cy, radius: geom.r, margin: geom.margin },
-      });
-      await api("/api/calibration/close", "POST");
+      showCalibError("");
+      clampGeom();
+      const saveBtn = $("btnSave");
+      saveBtn.disabled = true;
+      try {
+        await api("/api/config", "PUT", {
+          top_zone: { x: geom.top_x, y: geom.top_y, width: geom.top_w, height: geom.top_h },
+          dock_bar: { height: geom.dock_h },
+          bottom_circle: { cx: geom.cx, cy: geom.cy, radius: geom.r, margin: geom.margin },
+        });
+        await api("/api/calibration/close", "POST");
+      } catch (e) {
+        showCalibError(`保存标定失败（未关闭窗口）：${e.message || "参数越界或校验未通过"}`);
+      } finally {
+        saveBtn.disabled = false;
+      }
     });
     window.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape") api("/api/calibration/close", "POST");
+      if (ev.key === "Escape") api("/api/calibration/close", "POST").catch(() => {});
     });
     window.addEventListener("resize", render);
   }

@@ -20,10 +20,12 @@
     editingAppId: null,
     iconVersion: Date.now(),
     toastTimer: null,
-    confirmPower: { act: null, timer: null, busy: false },
+    confirmPower: { act: null, armedAt: 0, expiresAt: 0, timer: null, busy: false },
     draggingOpacity: false,
     draggingLedBrightness: false,
     hwTestActive: false,
+    hwTestSeq: 0,
+    hwActiveBySource: {},
     hwSeenZones: new Set(),
     hwSeenButtons: new Set(),
     hwKeyTimers: {},
@@ -37,8 +39,7 @@
     wsTimer: null,
     wsGen: 0,
     wsRetry: 0,
-    lastPanelBtnTs: 0,
-    lastPanelTouchTs: 0,
+    lastPanelNavByAction: {},
   };
 
   async function verifyImageUrl(url) {
@@ -53,6 +54,8 @@
   function resetPowerConfirm() {
     clearTimeout(state.confirmPower.timer);
     state.confirmPower.act = null;
+    state.confirmPower.armedAt = 0;
+    state.confirmPower.expiresAt = 0;
     state.confirmPower.timer = null;
     state.confirmPower.busy = false;
     if ($("btnRestart")) $("btnRestart").textContent = "重启";
@@ -88,23 +91,45 @@
   }
 
   const TABS = ["start", "windows", "appearance", "settings", "hwtest"];
+  const TAB_TOUCH_ZONES = {
+    E8: "start",
+    B8: "windows",
+    B1: "appearance",
+    B2: "settings",
+    E1: "hwtest",
+  };
 
-  function setHardwareTestMode(enabled) {
-    const next = !!enabled;
-    state.hwTestActive = next;
+  function renderHwTestButton() {
     const btn = $("btnHwTestToggle");
-    if (btn) {
-      btn.textContent = next ? "退出测试模式" : "进入测试模式";
-      btn.classList.toggle("orange", next);
-      btn.classList.toggle("primary", !next);
+    if (!btn) return;
+    btn.textContent = state.hwTestActive ? "退出测试模式" : "进入测试模式";
+    btn.classList.toggle("orange", state.hwTestActive);
+    btn.classList.toggle("primary", !state.hwTestActive);
+  }
+
+  async function setHardwareTestMode(enabled) {
+    const next = !!enabled;
+    const seq = ++state.hwTestSeq;
+    state.hwTestActive = next;
+    renderHwTestButton();
+    try {
+      const st = await api("/api/hardware-test/mode", "POST", { enabled: next });
+      if (seq !== state.hwTestSeq) return;
+      state.hwTestActive = !!st.hardware_test_active;
+      renderHwTestButton();
+    } catch (e) {
+      if (seq !== state.hwTestSeq) return;
+      state.hwTestActive = !next;
+      renderHwTestButton();
+      showToast(e.message || "切换硬件测试模式失败");
     }
-    api("/api/hardware-test/mode", "POST", { enabled: next }).catch(() => {});
   }
 
   function switchTab(tab, opts = {}) {
     const valid = TABS.includes(tab) ? tab : "start";
     const prev = state.activeTab;
     const changed = prev !== valid;
+    if (changed) resetPowerConfirm();
     if (prev === "hwtest" && valid !== "hwtest" && state.hwTestActive) {
       setHardwareTestMode(false);
     }
@@ -117,8 +142,11 @@
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${valid}`));
     const body = $("panelBody");
     if (body && (changed || opts.resetScroll === true)) body.scrollTop = 0;
+    if (changed && opts.syncBackend !== false) {
+      api("/api/panel/tab", "POST", { tab: valid }).catch(() => {});
+    }
   }
-  window.__setPanelTab = (tab) => switchTab(tab, { resetScroll: true });
+  window.__setPanelTab = (tab) => switchTab(tab, { resetScroll: true, syncBackend: false });
 
   function flashSideNav(id) {
     const el = $(id);
@@ -619,11 +647,14 @@
     if (msg.kind === "touch") {
       const active = new Set(Array.isArray(msg.active) ? msg.active : []);
       const pressed = Array.isArray(msg.pressed) ? msg.pressed : [];
+      state.hwActiveBySource[source] = active;
+      const mergedActive = new Set();
+      Object.values(state.hwActiveBySource).forEach((set) => set.forEach((z) => mergedActive.add(z)));
       pressed.forEach((z) => state.hwSeenZones.add(z));
       svg.querySelectorAll("[data-hw-zone]").forEach((el) => {
         const z = el.dataset.hwZone;
         if (state.hwSeenZones.has(z)) el.classList.add("seen");
-        el.classList.toggle("active", active.has(z));
+        el.classList.toggle("active", mergedActive.has(z));
       });
       if (pressed.length) appendHwLog(`触屏 ${pressed.join(", ")}`, source);
       updateHwTestCounter();
@@ -904,13 +935,17 @@
     });
     const confirmPower = async (act, btn, label) => {
       if (state.confirmPower.busy) return;
-      if (state.confirmPower.act !== act) {
+      const now = performance.now();
+      if (state.confirmPower.act !== act || now > state.confirmPower.expiresAt) {
         resetPowerConfirm();
         state.confirmPower.act = act;
+        state.confirmPower.armedAt = now;
+        state.confirmPower.expiresAt = now + 4000;
         btn.textContent = `确认${label}?`;
         state.confirmPower.timer = setTimeout(resetPowerConfirm, 4000);
         return;
       }
+      if (now - state.confirmPower.armedAt < 450) return;
       resetPowerConfirm();
       state.confirmPower.busy = true;
       try {
@@ -921,6 +956,7 @@
         state.confirmPower.busy = false;
       }
     };
+    window.addEventListener("blur", resetPowerConfirm);
     $("btnRestart").addEventListener("click", () => confirmPower("restart", $("btnRestart"), "重启"));
     $("btnShutdown").addEventListener("click", () => confirmPower("shutdown", $("btnShutdown"), "关机"));
     $("btnQuit").addEventListener("click", () => {
@@ -1181,6 +1217,7 @@
     });
 
     $("btnHwTestClear")?.addEventListener("click", () => {
+      state.hwActiveBySource = {};
       state.hwSeenZones.clear();
       state.hwSeenButtons.clear();
       state.hwLogs = [];
@@ -1265,42 +1302,66 @@
     });
   }
 
-  function handlePanelButton(action) {
-    if (isTypingInField()) return;
+  function dispatchPanelNav(navAction, source = "button") {
     const now = performance.now();
-    if (now - state.lastPanelBtnTs < 160) return;
-    state.lastPanelBtnTs = now;
-    if (action === "top_left" || action === "home_close" || action === "back") {
+    const cooldown = (navAction === "scroll_up" || navAction === "scroll_down") ? 110 : 200;
+    if (now - (state.lastPanelNavByAction[navAction] || 0) < cooldown) return;
+    state.lastPanelNavByAction[navAction] = now;
+
+    if (navAction === "close") {
+      resetPowerConfirm();
       api("/api/panel/close", "POST").catch(() => {});
-    } else if (action === "left") {
+    } else if (navAction === "prev_tab") {
       stepTab(-1);
-    } else if (action === "right") {
+    } else if (navAction === "next_tab") {
       stepTab(1);
-    } else if (action === "upper_left") {
+    } else if (navAction === "scroll_up") {
       scrollPanelBy(-220);
-    } else if (action === "upper_right") {
+    } else if (navAction === "scroll_down") {
       scrollPanelBy(220);
+    } else if (navAction.startsWith("tab:")) {
+      switchTab(navAction.slice(4));
+    }
+  }
+
+  function handlePanelButton(msg) {
+    const action = typeof msg === "string" ? msg : msg?.action;
+    const source = (typeof msg === "object" && msg?.source) ? msg.source : "keyboard";
+    if (!action) return;
+    // Allow close / non-keyboard hardware sources even when an input has focus, while protecting text typing from keyboard keys.
+    if (isTypingInField() && source === "keyboard" && action !== "back" && action !== "top_left" && action !== "home_close") {
+      return;
+    }
+    if (action === "top_left" || action === "home_close" || action === "back") {
+      dispatchPanelNav("close", source);
+    } else if (action === "left") {
+      dispatchPanelNav("prev_tab", source);
+    } else if (action === "right") {
+      dispatchPanelNav("next_tab", source);
+    } else if (action === "upper_left") {
+      dispatchPanelNav("scroll_up", source);
+    } else if (action === "upper_right") {
+      dispatchPanelNav("scroll_down", source);
     }
   }
 
   function handlePanelTouch(msg) {
     const pressed = Array.isArray(msg.pressed) ? msg.pressed : [];
     if (!pressed.length) return;
-    const now = performance.now();
-    if (now - state.lastPanelTouchTs < 180) return;
     if (pressed.some((z) => z === "D2" || z === "E2" || z === "A8" || z === "A5")) {
-      state.lastPanelTouchTs = now;
-      api("/api/panel/close", "POST").catch(() => {});
+      dispatchPanelNav("close", "touch");
       return;
     }
-    if (pressed.includes("E8")) { state.lastPanelTouchTs = now; switchTab("start"); }
-    else if (pressed.includes("B8")) { state.lastPanelTouchTs = now; switchTab("windows"); }
-    else if (pressed.includes("B1")) { state.lastPanelTouchTs = now; switchTab("appearance"); }
-    else if (pressed.includes("B2")) { state.lastPanelTouchTs = now; switchTab("settings"); }
-    else if (pressed.includes("A6")) { state.lastPanelTouchTs = now; stepTab(-1); }
-    else if (pressed.includes("A3")) { state.lastPanelTouchTs = now; stepTab(1); }
-    else if (pressed.some((z) => z === "B7" || z === "A7")) { state.lastPanelTouchTs = now; scrollPanelBy(-220); }
-    else if (pressed.some((z) => z === "B6" || z === "B5" || z === "B4" || z === "B3")) { state.lastPanelTouchTs = now; scrollPanelBy(220); }
+    for (const z of pressed) {
+      if (z in TAB_TOUCH_ZONES) {
+        dispatchPanelNav(`tab:${TAB_TOUCH_ZONES[z]}`, "touch");
+        return;
+      }
+    }
+    if (pressed.includes("A6")) dispatchPanelNav("prev_tab", "touch");
+    else if (pressed.includes("A3")) dispatchPanelNav("next_tab", "touch");
+    else if (pressed.some((z) => z === "B7" || z === "A7")) dispatchPanelNav("scroll_up", "touch");
+    else if (pressed.some((z) => z === "A2" || z === "B6" || z === "B5" || z === "B4" || z === "B3")) dispatchPanelNav("scroll_down", "touch");
   }
 
   function connectWS() {
@@ -1322,7 +1383,7 @@
           return;
         }
         if (msg.type === "panel_button" && msg.action) {
-          handlePanelButton(msg.action);
+          handlePanelButton(msg);
           return;
         }
         if (msg.type === "panel_touch") {
@@ -1332,13 +1393,15 @@
         if (msg.status) {
           const isOpen = !!msg.status.panel_open;
           const serverTab = msg.status.panel_tab || null;
+          const justOpened = isOpen && !state.wasPanelOpen;
           if (!isOpen && state.wasPanelOpen) {
             resetPowerConfirm();
+            state.hwActiveBySource = {};
           }
-          renderStatus(msg.status, false);
-          // Only sync tab when panel transitions closed -> open OR backend explicitly requested a new tab!
-          if (isOpen && serverTab && (!state.wasPanelOpen || serverTab !== state.lastServerPanelTab)) {
-            switchTab(serverTab, { resetScroll: !state.wasPanelOpen });
+          // Re-sync form controls whenever the hidden panel is re-opened so external config updates are never overwritten!
+          renderStatus(msg.status, justOpened);
+          if (isOpen && serverTab && (justOpened || serverTab !== state.lastServerPanelTab)) {
+            switchTab(serverTab, { resetScroll: justOpened, syncBackend: false });
           }
           state.wasPanelOpen = isOpen;
           state.lastServerPanelTab = serverTab;
@@ -1377,14 +1440,15 @@
     window.addEventListener("resize", fitPanel);
     initHardwareTesterSvg();
     bind();
-    await Promise.all([loadMonitors(), loadDesktopShortcuts(), loadSerialPorts()]);
+    // Subscribe to WebSocket immediately so early outer-key / touch events are never lost while scanning shortcuts/ports!
+    connectWS();
     try {
       const [st, wins] = await Promise.all([api("/api/status"), api("/api/windows")]);
       renderStatus(st, true);
       renderWindows(wins.windows || []);
-      if (st.panel_tab) switchTab(st.panel_tab);
+      if (st.panel_tab) switchTab(st.panel_tab, { syncBackend: false });
     } catch (e) {}
-    connectWS();
+    Promise.all([loadMonitors(), loadDesktopShortcuts(), loadSerialPorts()]).catch(() => {});
   }
 
   init();

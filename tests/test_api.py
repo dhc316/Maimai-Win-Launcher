@@ -20,6 +20,7 @@ from starlette.websockets import WebSocketDisconnect
 import app as desktop
 from backend import autostart, server, win32_ops
 from backend.config import DEFAULT_CONFIG
+from backend.geometry import compute_zones
 from backend.server import create_app
 from backend.window_guard import WindowGuardService
 from tests.test_config_and_guard import ORIGINAL, PRIMARY, fake_service, window
@@ -46,13 +47,15 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(set(status), {
             "system_metrics", "is_dual_screen", "display_preset", "dual_primary_side",
             "version", "hardware_test_active", "led_output",
-            "game_running", "active_game_names",
+            "game_running", "active_game_names", "input_capture_allowed", "input_block_reason",
             "mode", "sinmai_running", "sinmai_pids", "auto_guard_enabled", "work_area_locked",
             "hud_expanded", "hud_visible", "fullscreen_yielding", "calibration_open",
             "autostart_enabled", "touch_sensor", "hid_input",
             "occluded_count", "window_count", "zones", "config", "hotkeys_status",
             "panel_open", "panel_tab", "native_taskbar_hidden", "desktop_visible", "work_area_zone"})
         self.assertEqual(status["work_area_zone"], "circle_4_3")
+        self.assertIs(status["input_capture_allowed"], True)
+        self.assertEqual(status["input_block_reason"], "")
         self.assertIs(status["fullscreen_yielding"], False)
         self.assertFalse(status["panel_open"])
         self.assertEqual(status["panel_tab"], "start")
@@ -181,7 +184,7 @@ class ApiTests(unittest.TestCase):
             self.assertTrue(result["ok"])
             self.assertLessEqual(result["rect"]["x"] + result["rect"]["width"], 1440)
             self.assertEqual(self.post("actions/gather", {"zone": zone, "tile": True}),
-                             {"ok": True, "moved_count": 1})
+                             {"ok": True, "moved": 1, "attempted_count": 1, "moved_count": 1, "failed_count": 0})
             self.ops.move_window_to_rect.assert_called_with(101, target, unmaximize=True, activate=False)
 
     def test_windows_and_actions(self):
@@ -197,7 +200,7 @@ class ApiTests(unittest.TestCase):
             getattr(self.ops, action + "_window").assert_called_with(101)
         self.assertEqual(self.post("actions/gather", {"zone": "top", "tile": True,
                                                      "only_occluded": True}),
-                         {"ok": True, "moved_count": 1})
+                         {"ok": True, "moved": 1, "attempted_count": 1, "moved_count": 1, "failed_count": 0})
         self.assertTrue(self.post("actions/work-area", {"locked": True})["work_area_locked"])
         play = self.post("actions/mode", {"mode": "play"})
         self.assertFalse(play["hud_visible"])
@@ -257,12 +260,19 @@ class ApiTests(unittest.TestCase):
         self.ops.launch_program.assert_called_once_with(
             str(exe), "-test", str(exe.parent), run_as_admin=False)
         self.assertEqual(self.guard.mode, "play")
+        for launch in (route, "launch/sinmai", "launch/shortcut"):
+            response = self.client.post("/api/" + launch, json={"path": str(exe)})
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json(), {"detail": "游戏已在启动或运行中，请勿重复启动"})
+        self.ops.launch_program.assert_called_once()
         self.ops.find_running_processes.return_value = [dict(pid=123, name=exe.name)]
         self.guard._check_processes()
         status = self.client.get("/api/status").json()
         self.assertEqual(status["active_game_names"], [exe.name])
         self.assertTrue(status["game_running"] and status["sinmai_running"])
         self.ops.find_running_processes.return_value = []
+        self.guard._check_processes()
+        self.assertEqual(self.client.post("/api/" + route).status_code, 409)
         self.guard._check_processes()
         self.assertEqual(self.guard.mode, "debug")
         self.guard.update_config({"auto_play_mode_on_sinmai": False})
@@ -491,7 +501,7 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
         status = self.post("hardware-test/mode", {"enabled": True})
         self.assertTrue(status["hardware_test_active"])
-        self.assertEqual(status["version"], "1.5.0")
+        self.assertEqual(status["version"], "2.0.0")
         with self.client.websocket_connect("/ws/events") as ws:
             self.assertEqual(ws.receive_json()["type"], "state_update")
             self.guard.emit_cabinet_button("q", "top_left")
@@ -516,7 +526,8 @@ class ApiTests(unittest.TestCase):
         status = self.client.put("/api/config", json={"led_output": cfg}).json()
         self.assertEqual(status["config"]["led_output"], cfg)
         self.assertEqual(set(status["led_output"]), {"enabled", "brightness", "mode", "released",
-                                                     "release_reason", "connected_backends", "last_error"})
+                                                     "release_reason", "connected_backends", "last_error",
+                                                     "blackout_error"})
         self.assertEqual(status["led_output"]["mode"], "prism_rainbow")
         self.assertEqual(self.client.post("/api/led/test", json={"effect": "other"}).status_code, 400)
         self.guard.update_config({"led_output": {"serial_port": ""}})
@@ -541,6 +552,23 @@ class ApiTests(unittest.TestCase):
             updater.apply.side_effect = None
             self.assertTrue(client.post("/api/update/apply", json={"confirm": True}).json()["restarting"])
             self.ui.quit.assert_called_once()
+
+    def test_panel_tab_sync_exits_hardware_test_without_reopening(self):
+        self.post("panel/open", {"tab": "hwtest"})
+        self.post("hardware-test/mode", {"enabled": True})
+        for body in ({}, {"tab": 3}, {"tab": "unknown"}):
+            self.assertEqual(self.client.post("/api/panel/tab", json=body).status_code, 400)
+        self.assertTrue(self.guard.hardware_test_active)
+        with self.client.websocket_connect("/ws/events") as ws:
+            status = ws.receive_json()["status"]
+            self.assertFalse(status["input_capture_allowed"])
+            self.assertEqual(status["input_block_reason"], "panel_open")
+            self.assertEqual(self.post("panel/tab", {"tab": "windows"}),
+                             dict(ok=True, panel_open=True, panel_tab="windows", hardware_test_active=False))
+            status = ws.receive_json()["status"]
+            self.assertEqual(status["panel_tab"], "windows")
+            self.assertFalse(status["hardware_test_active"])
+        self.ui.panel_open.assert_called_once()
 
     def test_panel_tabs_events_close_and_play(self):
         events = []
@@ -1116,6 +1144,109 @@ class LauncherTests(unittest.TestCase):
                 task.return_value.remove_legacy.assert_called_once_with()
             register.assert_called_once_with(True, command=autostart.build_autostart_command(
                 config_path=config))
+
+    def test_calibration_follows_primary_canvas_on_activation_and_reuse(self):
+        monitor = dict(PRIMARY, left=-2160, top=75, width=2160, height=1920)
+        left, right = [compute_zones(dict(DEFAULT_CONFIG, display_preset="auto",
+                                          dual_primary_side=side), monitor)
+                       for side in ("left", "right")]
+        view = MagicMock()
+        bridge = desktop.DesktopBridge(view, "http://localhost")
+        bridge.service = Mock()
+        bridge.taskbar = Mock()
+        bridge.geometry(right, False)
+        bridge.open_calibration(right)
+        view.create_window.assert_not_called()
+        bridge.activate()
+        options = view.create_window.call_args.kwargs
+        self.assertEqual([options[k] for k in ("x", "y", "width", "height")],
+                         [-1080, 75, 1080, 1920])
+        bridge.open_calibration(left)
+        view.create_window.assert_called_once()
+        bridge.calibration.move.assert_called_once_with(-2160, 75)
+        bridge.calibration.resize.assert_called_once_with(1080, 1920)
+
+    def test_starting_while_yielding_keeps_both_shell_windows_hidden(self):
+        view, hud, background = MagicMock(), MagicMock(), MagicMock()
+        view.create_window.side_effect = [hud, background]
+        service = Mock(hud_visible=True, fullscreen_yielding=True, desktop_visible=False,
+                       hud_expanded=False)
+        service.get_zones.return_value = compute_zones(DEFAULT_CONFIG, PRIMARY)
+        bridge = desktop.DesktopBridge(view, "http://localhost")
+        bridge.create_hud(service, defer_updates=True)
+        bridge.create_desktop()
+        bridge.activate()
+        for created, window in zip(view.create_window.call_args_list, (hud, background)):
+            self.assertTrue(created.kwargs["hidden"])
+            window.show.assert_not_called()
+            window.resize.assert_not_called()
+            window.move.assert_not_called()
+
+    def test_hidden_shell_windows_defer_only_latest_rect_until_shown(self):
+        bridge = desktop.DesktopBridge(Mock(), "http://localhost")
+        bridge.taskbar, bridge.desktop = Mock(native=None), Mock(native=None)
+        bridge.ready = True
+        bridge.visibility(False)
+        bridge.desktop_visibility(False)
+        for left in (0, -1080):
+            zones = compute_zones(DEFAULT_CONFIG, dict(PRIMARY, left=left, top=30))
+            bridge.geometry(zones, False)
+        bridge.expand(True)
+        for window in (bridge.taskbar, bridge.desktop):
+            self.assertEqual(window.method_calls, [call.hide()])
+        bridge.visibility(True)
+        self.assertEqual(bridge.taskbar.method_calls, [
+            call.hide(), call.show(), call.resize(1080, 450), call.move(-1080, 30)])
+        bridge.desktop.show.assert_not_called()
+        bridge.desktop_visibility(True)
+        self.assertEqual(bridge.desktop.method_calls, [
+            call.hide(), call.show(), call.resize(1080, 1920), call.move(-1080, 30)])
+
+    def test_native_physical_placement_and_failed_hwnd_fallback(self):
+        bridge = desktop.DesktopBridge(Mock(), "http://localhost")
+        bridge.taskbar = Mock(hwnd=0x100000001)
+        bridge.desktop = Mock()
+        bridge.desktop.native.Handle.ToInt64.return_value = 22
+        bridge.ready = True
+        zones = compute_zones(DEFAULT_CONFIG, dict(PRIMARY, left=-2160, top=-20,
+                                                   width=2160, height=3840))
+        user32 = self.native._u = Mock()
+        user32.SetWindowPos.return_value = True
+        bridge.geometry(zones, False)
+        self.assertEqual(user32.SetWindowPos.call_args_list, [
+            call(0x100000001, 0, -2160, -20, 2160, 112, 0x214),
+            call(22, 0, -2160, -20, 2160, 3840, 0x214)])
+        for window in (bridge.taskbar, bridge.desktop):
+            window.move.assert_not_called()
+            window.resize.assert_not_called()
+        user32.SetWindowPos.reset_mock()
+        bridge.visibility(False)
+        bridge.expand(True)
+        user32.SetWindowPos.assert_not_called()
+        user32.SetWindowPos.return_value = False
+        bridge.visibility(True)
+        user32.SetWindowPos.assert_called_once_with(0x100000001, 0, -2160, -20, 2160, 900, 0x214)
+        bridge.taskbar.resize.assert_called_once_with(2160, 900)
+        bridge.taskbar.move.assert_called_once_with(-2160, -20)
+
+    def test_popup_shown_uses_unique_owned_hwnd_when_native_is_unavailable(self):
+        view = MagicMock()
+        overlay = view.create_window.return_value
+        overlay.title = "Maimai-Win-Launcher Calibration"
+        overlay.native = None
+        overlay.events.shown.is_set.return_value = True
+        bridge = desktop.DesktopBridge(view, "http://localhost")
+        bridge.service = Mock()
+        bridge.ready = True
+        self.native._u = Mock()
+        self.native.find_hwnds_by_title_and_pid.return_value = [42]
+        zones = compute_zones(DEFAULT_CONFIG, dict(PRIMARY, left=-1080, top=10))
+        bridge.open_calibration(zones)
+        self.native._u.SetWindowPos.assert_called_once_with(42, 0, -1080, 10, 1080, 1920, 0x214)
+        self.native.find_hwnds_by_title_and_pid.return_value = [42, 43]
+        bridge.open_calibration(zones)
+        self.native._u.SetWindowPos.assert_called_once()
+        overlay.move.assert_called_once_with(-1080, 10)
 
     def test_native_bridge_uses_absolute_coordinates_and_cleans_up(self):
         guard = fake_service(self)

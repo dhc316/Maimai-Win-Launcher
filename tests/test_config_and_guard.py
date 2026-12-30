@@ -3,6 +3,7 @@
 import ctypes
 import json
 import os
+import struct
 import sys
 import unittest
 from contextlib import nullcontext
@@ -14,6 +15,7 @@ from tempfile import TemporaryDirectory
 from threading import Event, Thread, get_native_id
 from types import SimpleNamespace
 from unittest.mock import ANY, Mock, call, create_autospec, patch
+from uuid import UUID
 
 from PIL import Image
 
@@ -40,7 +42,7 @@ from backend.config import ConfigManager, DEFAULT_CONFIG
 from backend.geometry import Rect, fit_rect_into_zone, tile_rects_in_zone
 from backend.hid_input import CabinetHIDService, HIDDevice
 from backend.winusb_input import CabinetWinUsbService, WinUsbDevice
-from backend.window_guard import WindowGuardService
+from backend.window_guard import LaunchConflictError, WindowGuardService
 
 
 class StartupTaskTests(unittest.TestCase):
@@ -105,6 +107,27 @@ class StartupTaskTests(unittest.TestCase):
 
 
 class LaunchProgramTests(unittest.TestCase):
+    def test_shortcut_target_read_only_and_invalid_inputs(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        link = folder / "模拟.LNK"
+        with (patch.object(win32_ops.subprocess, "Popen") as spawn,
+              patch.object(win32_ops, "_launch_target") as launch):
+            self.assertEqual(win32_ops.resolve_shortcut_target(str(folder / "app.exe")), "")
+            self.assertEqual(win32_ops.resolve_shortcut_target(str(link)), "")
+            link.write_bytes(b"not a shortcut")
+            self.assertEqual(win32_ops.resolve_shortcut_target(str(link)), "")
+            if sys.platform == "win32":
+                # Minimal ShellLink with an EnvironmentVariableDataBlock; never execute it.
+                target = r"%SystemRoot%\System32\notepad.exe"
+                clsid = UUID("00021401-0000-0000-C000-000000000046").bytes_le
+                header = struct.pack("<I16sI", 76, clsid, 0x02000280).ljust(76, b"\0")
+                block = struct.pack("<II260s520s", 788, 0xA0000001, target.encode("ascii"),
+                                    target.encode("utf-16-le"))
+                link.write_bytes(header + block + bytes(4))
+                self.assertEqual(win32_ops.resolve_shortcut_target(str(link)), os.path.expandvars(target))
+            spawn.assert_not_called()
+            launch.assert_not_called()
+
     def test_sanitized_child_env_and_default_system_resolution(self):
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
         system, bundle, app = root / "System32", root / "bundle", root / "app"
@@ -631,6 +654,7 @@ def fake_service(test, **kwargs):
     ops.list_top_level_windows.return_value = [window()]
     ops.get_foreground_hwnd.return_value = 101
     ops.launch_program.return_value = 123
+    ops.resolve_shortcut_target.return_value = ""
     for name in ("move_window_to_rect", "focus_window", "minimize_window", "close_window",
                  "execute_power_action", "open_system_tool", "send_volume_action"):
         getattr(ops, name).return_value = True
@@ -1186,6 +1210,53 @@ class CabinetIOTests(unittest.TestCase):
 
 
 class GuardTests(unittest.TestCase):
+    def _finish_previous_launch(self):
+        # Drive the process state machine without polling the mocked I/O workers.
+        proc = dict(pid=123, name=self.guard._launch_watch)
+        with patch.object(self.ops, "find_running_processes", side_effect=[[proc], [proc], [], []]):
+            for _ in range(4):
+                self.guard._scan_processes()
+        self.assertFalse(self.guard.game_running or self.guard._launch_pending())
+
+    def test_input_capture_status_explains_all_ownership_gates(self):
+        guard = self.guard
+
+        def check(reason):
+            status = guard.get_status()
+            self.assertIs(status["input_capture_allowed"], not reason)
+            self.assertEqual(status["input_block_reason"], reason)
+
+        check("")
+        for attr, value, reason in (
+                ("_emergency_yield", True, "emergency_yield"), ("mode", "play", "play_mode"),
+                ("mode", "paused", "paused"), ("fullscreen_yielding", True, "fullscreen_yielding"),
+                ("sinmai_running", True, "game_running"), ("_launch_deadline", 0, "launch_pending"),
+                ("_handing_off", True, "handing_off"), ("calibration_open", True, "calibration_open"),
+                ("panel_open", True, "panel_open")):
+            with self.subTest(attr=attr), patch.object(guard, attr, value):
+                check(reason)
+        with patch.dict(guard.config["cabinet_buttons"], enabled=False):
+            check("disabled")
+        guard._stop.set()
+        check("stopped")
+
+    def test_panel_tab_change_is_authoritative_for_test_mode(self):
+        guard = self.guard
+        guard.open_panel("hwtest")
+        guard.set_hardware_test_mode(True)
+        self.assertTrue(guard.set_panel_tab("hwtest")["hardware_test_active"])
+        for tab in ("start", "windows", "appearance", "settings"):
+            guard.set_panel_tab(tab)
+            self.assertEqual(guard.panel_tab, tab)
+            self.assertFalse(guard.hardware_test_active)
+            self.assertFalse(guard.set_hardware_test_mode(True)["hardware_test_active"])
+        guard.set_panel_tab("hwtest")
+        guard.set_hardware_test_mode(True)
+        guard.open_panel("start")
+        self.assertFalse(guard.hardware_test_active)
+        guard.close_panel()
+        self.assertFalse(guard.set_panel_tab("settings")["panel_open"])
+
     def test_cross_source_button_duplicates(self):
         guard = self.guard
         events = []
@@ -1447,7 +1518,9 @@ class GuardTests(unittest.TestCase):
         hid.release_sync.side_effect = lambda **kw: order.append("HID") or True
         usb.release_sync.side_effect = lambda **kw: order.append("WinUSB") or True
         self.ops.launch_program.side_effect = lambda *a, **kw: order.append("launch") or 123
-        for action in actions:
+        for i, action in enumerate(actions):
+            if i:
+                self._finish_previous_launch()
             action()
         self.assertEqual(order, ["COM", "HID", "WinUSB", "launch"] * 4)
         self.guard._check_processes()
@@ -1507,6 +1580,8 @@ class GuardTests(unittest.TestCase):
         hid.release_sync.assert_called_with(reason="game_detected")
         self.ops.find_running_processes.return_value = []
         guard._check_processes()
+        self.assertEqual(hid.resume.call_count, 1)
+        guard._check_processes()
         self.assertEqual(hid.resume.call_count, 2)
         guard.emergency_recover()
         hid.release_sync.assert_called_with(reason="emergency_recover")
@@ -1542,6 +1617,68 @@ class GuardTests(unittest.TestCase):
                                           source="maimoller"))
         self.guard.update_config({"cabinet_buttons": {"bindings": {"w": "menu"}}})
         self.assertEqual(hid.reload.call_args.args[1]["w"], "menu")
+
+    def test_launch_conflict_during_drain_and_pending(self):
+        path = self.manager.config_path.with_name("Sinmai.exe")
+        path.touch()
+        self.guard.update_config({"sinmai": {"exe_path": str(path)}})
+        entered, proceed = Event(), Event()
+
+        def drain(**kwargs):
+            entered.set()
+            return proceed.wait(3)
+
+        results = Queue()
+        with patch.object(self.guard.led_service, "release_sync", side_effect=drain) as release:
+            worker = Thread(target=lambda: results.put(self.guard.launch_sinmai()))
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(1))
+                self.assertEqual(self.guard.get_status()["input_block_reason"], "handing_off")
+                for launch in (self.guard.launch_sinmai, lambda: self.guard.launch_game("sinmai_default"),
+                               lambda: self.guard.launch_shortcut(path=str(path))):
+                    with self.assertRaises(LaunchConflictError):
+                        launch()
+            finally:
+                proceed.set()
+                worker.join(4)
+            self.assertEqual(results.get_nowait()["pid"], 123)
+            with self.assertRaises(LaunchConflictError):
+                self.guard.launch_sinmai()
+            release.assert_called_once()
+        self.ops.launch_program.assert_called_once()
+
+    def test_resolved_game_shortcuts_release_all_inputs_before_shell_launch(self):
+        guard = self.guard
+        guard.add_game(dict(name="Loader", path="bin/start.cmd", watch_process="Child.exe"))
+        guard.update_config({"sinmai": {"exe_path": "legacy.cmd"}})
+        app = guard.add_desktop_app(dict(name="Game", path="desktop.LNK"))[-1]
+        order = []
+        guard.touch_listener = Mock()
+        for label, channel in (("LED", guard.led_service), ("COM", guard.touch_listener),
+                               ("HID", guard.hid_service), ("USB", guard.winusb_service)):
+            channel.release_sync = Mock(side_effect=lambda label=label, **kw: order.append(label) or True)
+        self.ops.launch_program.side_effect = lambda *a, **kw: order.append("launch") or 0
+        for target, watch in (("bin/start.cmd", "child.exe"), ("other/CHILD.EXE", "child.exe"),
+                              ("legacy.cmd", "sinmai.exe"), ("other/amdaemon.exe", "amdaemon.exe")):
+            with self.subTest(target=target):
+                order.clear()
+                self.ops.resolve_shortcut_target.return_value = target
+                guard.launch_desktop_app(app["id"])
+                self.assertEqual(order, ["LED", "COM", "HID", "USB", "launch"])
+                self.assertEqual(self.ops.launch_program.call_args.args[0], "desktop.LNK")
+                self.assertEqual(guard._launch_watch, watch)
+                with self.assertRaises(LaunchConflictError):
+                    guard.launch_shortcut(path="second.lnk")
+                self._finish_previous_launch()
+        order.clear()
+        self.ops.resolve_shortcut_target.return_value = "other/amdaemon.exe"
+        guard.launch_shortcut(path="second.lnk")
+        self.assertEqual(order, ["LED", "COM", "HID", "USB", "launch"])
+        order.clear()
+        self.ops.resolve_shortcut_target.return_value = "editor.exe"
+        guard.launch_shortcut(path="other.lnk")
+        self.assertEqual(order, ["launch"])
 
     def test_touch_handoff_before_all_game_entry_points(self):
         path = self.manager.config_path.with_name("same.exe")
@@ -1579,7 +1716,9 @@ class GuardTests(unittest.TestCase):
             return True
         listener.release_sync.side_effect = release
         self.ops.launch_program.side_effect = lambda *a, **kw: order.append("launch") or 123
-        for launch in actions:
+        for i, launch in enumerate(actions):
+            if i:
+                self._finish_previous_launch()
             launch()
         self.assertEqual(order, ["release", "launch"] * 4)
         self.guard._guard_windows()
@@ -1604,6 +1743,9 @@ class GuardTests(unittest.TestCase):
         touch.release_sync.assert_called_with(reason="game_detected")
         self.ops.find_running_processes.return_value = []
         self.guard._check_processes()
+        self.assertEqual(touch.resume.call_count, 1)
+        self.guard._check_processes()
+        self.assertEqual(touch.resume.call_count, 2)
         touch.resume.reset_mock()
         self.guard.emergency_recover()
         touch.release_sync.assert_called_with(reason="emergency_recover")
@@ -1728,6 +1870,19 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(guard.get_status()["system_metrics"], metrics)
         self.assertEqual(guard.state_update()["status"]["system_metrics"], metrics)
         self.assertEqual(monitor.snapshot.call_count, 2)
+
+    def test_manual_add_stops_at_sixteen_without_mutating_disk_or_memory(self):
+        apps = [dict(id=str(i), name=str(i), path="app.exe") for i in range(15)]
+        self.guard.update_config({"desktop_apps": apps})
+        data = dict(name="Last", path="last.exe")
+        full = self.guard.add_desktop_app(data)
+        self.assertEqual(len(full), 16)
+        for owner in (self.guard, self.manager):
+            with self.assertRaisesRegex(ValueError, "主页软件最多支持 16 个，请先移除不需要的项目"):
+                owner.add_desktop_app(data)
+            self.assertEqual(owner.get_desktop_apps(), full)
+        self.guard.remove_desktop_app(full[-1]["id"])
+        self.assertEqual(len(self.guard.add_desktop_app(data)), 16)
 
     def test_import_desktop_shortcuts(self):
         self.guard.update_config({"desktop_apps": [{"id": "old", "name": "Old", "path": "0.lnk"}]})
@@ -1865,7 +2020,9 @@ class GuardTests(unittest.TestCase):
                 game = self.guard.add_game(entry)[-1]
                 self.ops.launch_program.reset_mock()
                 self.guard.launch_desktop_app(app["id"])
+                self._finish_previous_launch()
                 self.guard.launch_game(game["id"])
+                self._finish_previous_launch()
                 expected = call(str(target), "-test", str(target.parent), run_as_admin=admin)
                 self.assertEqual(self.ops.launch_program.call_args_list, [expected, expected])
 
@@ -2127,6 +2284,24 @@ class GuardTests(unittest.TestCase):
         self.guard.stop()
         self.assertEqual(self.ops.set_work_area.call_count, 2)
 
+    def test_interrupted_exit_streak_keeps_ports_released_even_without_auto_play(self):
+        self.guard.update_config({"auto_play_mode_on_sinmai": False})
+        scan = self.ops.find_running_processes
+        with patch.object(self.guard.hid_service, "resume") as resume:
+            for pid in (1, 2):
+                scan.return_value = [dict(pid=pid, name="Sinmai.exe")]
+                self.guard._check_processes()
+                scan.return_value = []
+                self.guard._check_processes()
+                self.assertTrue(self.guard.game_running)
+                self.assertFalse(self.guard.get_status()["input_capture_allowed"])
+                self.assertEqual(self.guard.sinmai_pids, [pid])
+                resume.assert_not_called()
+            self.guard._check_processes()
+            self.assertFalse(self.guard.game_running)
+            self.assertTrue(self.guard.get_status()["input_capture_allowed"])
+            resume.assert_called_once()
+
     def test_custom_game_processes_and_last_exit(self):
         self.guard.add_game(dict(name="Custom", path="bin/MyCustomGame.exe"))
         self.guard.add_game(dict(name="Other", path="loader.exe", watch_process="Child.exe"))
@@ -2147,6 +2322,8 @@ class GuardTests(unittest.TestCase):
         self.guard._check_processes()
         self.assertEqual(self.guard.mode, "play")
         scan.return_value = []
+        self.guard._check_processes()
+        self.assertTrue(self.guard.game_running)
         self.guard._check_processes()
         self.assertEqual(self.guard.mode, "paused")
         self.assertFalse(self.guard.game_running or self.guard.sinmai_running)
@@ -2197,6 +2374,8 @@ class GuardTests(unittest.TestCase):
             self.assertTrue(self.guard.game_running)
             self.ops.find_running_processes.return_value = []
             self.guard._check_processes()
+            self.assertTrue(self.guard.game_running)
+            self.guard._check_processes()
             self.assertEqual(self.guard.mode, "debug")
 
     def test_sinmai_launcher_pid_does_not_confirm_watched_child(self):
@@ -2213,6 +2392,8 @@ class GuardTests(unittest.TestCase):
         self.guard._check_processes()
         self.assertIsNone(self.guard._launch_deadline)
         self.ops.find_running_processes.return_value = []
+        self.guard._check_processes()
+        self.assertTrue(self.guard.game_running)
         self.guard._check_processes()
         self.assertEqual(self.guard.mode, "debug")
 
@@ -2254,6 +2435,8 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(self.manager.load()["mode"], "debug")
         self.guard._check_processes()
         self.ops.find_running_processes.return_value = []
+        self.guard._check_processes()
+        self.assertFalse(self.guard.work_area_locked)
         self.guard._check_processes()
         self.assertEqual(self.guard.mode, "debug")
         self.assertTrue(self.guard.hud_visible)
@@ -2377,6 +2560,58 @@ class GuardTests(unittest.TestCase):
         self.assertFalse(self.guard._recovery_path.exists())
         self.assertFalse(self.guard.work_area_locked)
 
+    def test_resolution_shrink_replaces_incompatible_work_area_with_fresh_baseline(self):
+        large = dict(PRIMARY, width=2160, height=3840)
+        old = dict(x=0, y=80, width=2160, height=3760)
+        self.ops.enumerate_monitors.return_value = [large]
+        self.ops.get_primary_work_area.return_value = old
+        self.guard.set_work_area_locked(True)
+        self.assertEqual(self.guard.original_work_area, old)
+        self.ops.set_work_area.reset_mock()
+        self.ops.enumerate_monitors.return_value = [PRIMARY]
+        self.ops.get_primary_work_area.return_value = ORIGINAL
+        with self.assertLogs("backend.window_guard", "WARNING"):
+            self.guard._refresh_geometry()
+        self.assertIsNone(self.guard._retry_restore_at)
+        self.assertTrue(self.guard.work_area_locked)
+        self.assertEqual(self.guard.original_work_area, ORIGINAL)
+        self.ops.set_work_area.assert_called_once_with(CIRCLE.to_dict())
+        journal = json.loads(self.guard._recovery_path.read_text())
+        self.assertEqual(journal["original_work_area"], ORIGINAL)
+        self.assertEqual(journal["original_monitor"]["width"], PRIMARY["width"])
+        self.guard.stop()
+        self.ops.set_work_area.assert_called_with(ORIGINAL)
+        self.assertFalse(self.guard._recovery_path.exists())
+
+    def test_legacy_journal_after_resolution_shrink_does_not_retry_forever(self):
+        old = dict(ORIGINAL, width=2160, height=3800)
+        self.guard._recovery_path.write_text(json.dumps(dict(
+            pid=os.getpid(), original_work_area=old, native_taskbar_hidden=False)))
+        with self.assertLogs("backend.window_guard", "WARNING"):
+            self.guard._recover_stale_state()
+        self.assertFalse(self.guard.recovery_pending)
+        self.assertIsNone(self.guard._retry_restore_at)
+        self.ops.set_work_area.assert_not_called()
+        self.guard._sync_work_area()
+        self.assertEqual(self.guard.original_work_area, ORIGINAL)
+        self.ops.set_work_area.assert_called_once_with(CIRCLE.to_dict())
+
+    def test_stale_shrunken_monitor_journal_distinguishes_missing_display(self):
+        large = dict(PRIMARY, index=1, width=2160, height=3840)
+        old = dict(x=0, y=40, width=2160, height=3800)
+        self.guard._recovery_path.write_text(json.dumps(dict(
+            pid=os.getpid(), original_monitor=large, original_work_area=old, native_taskbar_hidden=False)))
+        with self.assertLogs("backend.window_guard", "WARNING"):
+            self.guard._recover_stale_state()
+        self.assertIsNotNone(self.guard._retry_restore_at)
+        self.assertEqual(self.guard.original_work_area, old)
+        self.ops.enumerate_monitors.return_value = [dict(PRIMARY, index=1)]
+        with self.assertLogs("backend.window_guard", "WARNING"):
+            self.assertTrue(self.guard.restore_work_area())
+        self.assertFalse(self.guard.recovery_pending)
+        self.assertIsNone(self.guard._retry_restore_at)
+        self.ops.set_work_area.assert_not_called()
+
     def test_unplugged_monitor_backup_is_not_applied_to_primary_or_lost(self):
         area = dict(ORIGINAL, x=-1080)
         self.guard._recovery_path.write_text(json.dumps(dict(
@@ -2452,6 +2687,8 @@ class GuardTests(unittest.TestCase):
             if value == CIRCLE.to_dict() or value is False:
                 self.assertEqual(json.loads(journal.read_text(encoding="utf-8")),
                                  dict(pid=os.getpid(), original_work_area=fresh,
+                                      original_monitor={k: PRIMARY[k] for k in
+                                                        ("index", "left", "top", "width", "height")},
                                       native_taskbar_hidden=value is False))
             return True
 
@@ -2512,9 +2749,33 @@ class GuardTests(unittest.TestCase):
         self.ops.set_work_area.assert_called_with(ORIGINAL)
         self.assertFalse(self.guard.work_area_locked)
 
+    def test_auto_sweeps_ignore_other_monitors_and_minimized_windows(self):
+        self.ops.enumerate_monitors.return_value.append(
+            dict(PRIMARY, index=1, left=-1080, top=50, is_primary=False,
+                 work_left=-1080, work_top=50, work_right=0, work_bottom=1970))
+        self.guard.update_config({"monitor_index": 1})
+        self.ops.list_top_level_windows.return_value = [
+            window(1, rect=Rect(0, 600, 300, 200).to_dict()),
+            window(2, rect=Rect(-1080, -50, 300, 100).to_dict()),
+            window(3, rect=Rect(-400, 600, 200, 200).to_dict(), is_minimized=True),
+            window(4, rect=Rect(-1, 600, 300, 200).to_dict()),
+            window(5, rect=Rect(-1000, 600, 300, 200).to_dict())]
+        move = self.ops.move_window_to_rect
+        self.guard._guard_windows()
+        self.assertEqual([c.args[0] for c in move.call_args_list], [4, 5])
+        move.reset_mock()
+        move.side_effect = [True, False]
+        self.assertEqual(self.guard.gather_all_windows(only_occluded=True, tile=True),
+                         dict(ok=True, moved=1, attempted_count=2, moved_count=1, failed_count=1))
+        self.assertEqual([c.args[0] for c in move.call_args_list], [4, 5])
+        move.reset_mock(side_effect=True)
+        self.assertEqual(self.guard.gather_all_windows()["attempted_count"], 5)
+        self.assertEqual([c.args[0] for c in move.call_args_list], [1, 2, 3, 4, 5])
+
     def test_gather_stacked_tiled_and_only_occluded(self):
         self.ops.list_top_level_windows.return_value = [window(), window(102, 60)]
-        self.assertEqual(self.guard.gather_all_windows(), {"ok": True, "moved_count": 2})
+        self.assertEqual(self.guard.gather_all_windows(),
+                         dict(ok=True, moved=2, attempted_count=2, moved_count=2, failed_count=0))
         for move in self.ops.move_window_to_rect.call_args_list:
             rect = Rect.from_dict(move.args[1])
             self.assertTrue(CIRCLE.x <= rect.x < rect.right <= CIRCLE.right)

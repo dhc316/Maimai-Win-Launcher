@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from PIL import Image
 
-from .window_guard import DEFAULT_CIRCLE, WindowGuardService
+from .window_guard import DEFAULT_CIRCLE, LaunchConflictError, WindowGuardService
 from .updater import APP_VERSION, Updater
 
 log = logging.getLogger(__name__)
@@ -164,6 +164,10 @@ def create_app(service: WindowGuardService, frontend_dir: Path | None = None, *,
     @app.exception_handler(FileNotFoundError)
     async def missing(request, exc):
         return JSONResponse({"detail": str(exc)}, status_code=404)
+
+    @app.exception_handler(LaunchConflictError)
+    async def launch_conflict(request, exc):
+        return JSONResponse({"detail": exc.detail}, status_code=409)
 
     @app.exception_handler(RuntimeError)
     @app.exception_handler(OSError)
@@ -379,6 +383,10 @@ def create_app(service: WindowGuardService, frontend_dir: Path | None = None, *,
     @app.post("/api/panel/open")
     def open_panel(tab: str = Body("start", embed=True)):
         return service.open_panel(tab)
+
+    @app.post("/api/panel/tab")
+    def set_panel_tab(tab: str = Body(..., embed=True, strict=True)):
+        return service.set_panel_tab(tab)
 
     @app.post("/api/panel/close")
     def close_panel():

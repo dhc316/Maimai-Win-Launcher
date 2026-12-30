@@ -1,6 +1,7 @@
 """Cabinet button LEDs. Only the worker owns the optional serial transport."""
 
 import colorsys
+import logging
 import math
 import threading
 import time
@@ -8,6 +9,8 @@ import time
 from .config import DEFAULT_CONFIG
 from .touch_serial import Win32SerialTransport
 
+log = logging.getLogger(__name__)
+_WORKER_ALIVE = "LED shutdown timed out"
 BLACK = (0, 0, 0)
 WHITE = (255, 255, 255)
 GUIDE = {0: (64, 255, 184), 3: (255, 80, 36), 4: (70, 193, 255), 7: (255, 50, 139)}
@@ -101,13 +104,15 @@ class CabinetLEDService:
         self._retry_at = self._heartbeat = 0
         self._serial_error = ""
         self._fatal = ""
+        self._blackout_error = ""
 
     def get_status(self):
         with self._lock:
             cfg = self._config
             return dict(enabled=cfg["enabled"], mode=cfg["mode"], brightness=cfg["brightness"],
                         connected_backends=self._connected.copy(), released=self._released,
-                        release_reason=self._reason, last_error=self._error)
+                        release_reason=self._reason, last_error=self._error,
+                        blackout_error=self._blackout_error)
 
     def start(self, config, *, paused=False):
         with self._control:
@@ -139,6 +144,7 @@ class CabinetLEDService:
             with self._lock:
                 self._released = False
                 self._reason = self._error = ""
+                self._blackout_error = ""
             self._thread = threading.Thread(target=self._run, daemon=True, name="CabinetLED")
             self._thread.start()
             return True
@@ -154,10 +160,13 @@ class CabinetLEDService:
                 self._thread.join(timeout)
                 if self._thread.is_alive():
                     with self._lock:
-                        self._error = "LED shutdown timed out"
+                        self._fatal = self._fatal or _WORKER_ALIVE
+                        self._error = self._fatal
                     return False
                 self._thread = None
             with self._lock:
+                if self._fatal == _WORKER_ALIVE:
+                    self._fatal = ""
                 self._released = not self._fatal
                 self._error = self._fatal
                 return self._released
@@ -190,7 +199,8 @@ class CabinetLEDService:
                         or getattr(port, "close_confirmed", None) is False):
                     raise OSError("LED serial close not confirmed")
             except Exception as exc:
-                self._fatal = str(exc) or "LED serial close failed"
+                with self._lock:
+                    self._fatal = f"LED serial close failed: {exc}"
                 self._cancel.set()
 
     def _send(self, colors, now, *, final=False):
@@ -233,10 +243,14 @@ class CabinetLEDService:
         if final:
             self._close_serial()
             if errors:
-                self._fatal = "; ".join(filter(None, (self._fatal, *errors)))
+                log.warning("LED final blackout failed: %s", "; ".join(errors))
         with self._lock:
             self._connected = [] if final else connected
-            self._error = self._fatal or "; ".join(filter(None, (*errors, self._serial_error)))
+            if final:
+                self._blackout_error = "; ".join(errors)
+                self._error = self._fatal
+            else:
+                self._error = self._fatal or "; ".join(filter(None, (*errors, self._serial_error)))
         # Allow the serial UART to drain at low baud rates (8N1).
         return max(0.05, len(data) * 10 / cfg["serial_baudrate"]) if self._serial else 0.05
 

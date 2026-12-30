@@ -258,7 +258,10 @@
     page: "home",
     homeSubPage: 0, // 0 = Desktop Apps ring, 1 = Quick Commands ring
     homeFlipping: false,
-    armedCmd: { id: null, timer: null },
+    homeFlipGen: 0,
+    homeFlipTimer: null,
+    armedCmd: { id: null, armedAt: 0, expiresAt: 0, contextKey: "", timer: null },
+    cmdExecuting: false,
     selectedCmdIdx: 0,
     practiceActive: false,
     practiceStep: 0,
@@ -282,12 +285,15 @@
     swipePointerId: null,
     didSwipe: false,
     suppressCarouselClickUntil: 0,
-    lastActionTs: 0,
+    lastActionByKey: {},
     lastTouchActionTs: 0,
+    lastTouchZoneTs: {},
+    lastPageChangeTs: 0,
     lastCenterTouch: null,
     carouselSig: "",
     homeGridSig: "",
     ws: null,
+    wsOpen: false,
     wsTimer: null,
     wsGen: 0,
     wsRetry: 0,
@@ -463,6 +469,11 @@
   function setPage(page) {
     const target = page === "select" ? "select" : page === "onboard" ? "onboard" : "home";
     const changed = state.page !== target;
+    if (changed) {
+      resetArmedCmd();
+      cancelPendingHomeFlip();
+      state.lastPageChangeTs = performance.now();
+    }
     state.page = target;
     // Clear any focused button so Enter/Space never accidentally re-triggers a previous button
     if (document.activeElement && typeof document.activeElement.blur === "function") {
@@ -531,9 +542,15 @@
   function renderPracticeTour() {
     const banner = $("practiceBanner");
     clearPracticeHighlights();
-    if (!state.practiceActive || state.page === "onboard") {
+    const st = state.lastStatus;
+    const blocked = !!(st && (st.panel_open || st.calibration_open || st.mode !== "debug"));
+    if (!state.practiceActive || state.page === "onboard" || blocked) {
       banner?.classList.add("hidden");
       return;
+    }
+    // Keep practice step aligned if user navigated to another page out of order
+    if ((state.practiceStep === 0 || state.practiceStep === 1) && state.page === "select") {
+      state.practiceStep = 3;
     }
     const cfg = PRACTICE_STEPS[state.practiceStep];
     if (!cfg) {
@@ -616,8 +633,11 @@
       blueTxt.textContent = "跳过引导";
       redTxt.textContent = "下一步";
     } else if (step === 1) {
-      title.textContent = "初始化主页软件";
-      desc.textContent = "要把 Windows 桌面上的快捷方式自动扫描导入主页，还是先全部留空自己添加？";
+      const existingCount = (state.apps || []).length;
+      title.textContent = existingCount > 0 ? "主页软件（已有配置保护）" : "初始化主页软件";
+      desc.textContent = existingCount > 0
+        ? `当前主页已配置 ${existingCount} 个软件。重看引导不会误删现有配置，你可以直接保留或追加桌面快捷方式。`
+        : "要把 Windows 桌面上的快捷方式自动扫描导入主页，还是先全部留空自己添加？";
       const sc = state.desktopShortcuts || [];
       const tags = sc.length
         ? sc.slice(0, 8).map((s) => `<span class="ob-preview-tag">${escapeHtml(s.name)}</span>`).join("")
@@ -627,20 +647,31 @@
           <div class="ob-preview-head">当前检测到 ${sc.length} 个 Windows 桌面快捷方式：</div>
           <div class="ob-preview-tags">${tags}${sc.length > 8 ? `<span class="ob-preview-tag">+ 其余 ${sc.length - 8} 个</span>` : ""}</div>
         </div>`;
-      hint.textContent = "蓝键 = 全部留空 ｜ 橙红键 = 扫描桌面并导入";
-      blueTxt.textContent = "全部留空";
-      redTxt.textContent = "扫描桌面";
+      if (existingCount > 0) {
+        hint.textContent = "蓝键 = 保留现有软件 ｜ 橙红键 = 追加扫描桌面快捷方式";
+        blueTxt.textContent = "保留现有";
+        redTxt.textContent = "追加桌面";
+      } else {
+        hint.textContent = "蓝键 = 全部留空 ｜ 橙红键 = 扫描桌面并导入";
+        blueTxt.textContent = "全部留空";
+        redTxt.textContent = "扫描桌面";
+      }
     } else if (step === 2) {
+      const autoOn = !!state.lastStatus?.autostart_enabled;
       title.textContent = "是否开启开机自启动？";
-      desc.textContent = "开启后，机台通电进入 Windows 桌面时会自动静默启动本外壳，无需手动打开。";
+      desc.textContent = autoOn
+        ? "当前已开启开机自启动，机台通电进入 Windows 桌面时会自动静默启动本外壳。"
+        : "开启后，机台通电进入 Windows 桌面时会自动静默启动本外壳，无需手动打开。";
       body.innerHTML = `
         <div class="ob-preview-box" style="text-align:center;align-items:center;">
-          <div class="ob-preview-head">推荐机台环境开启 · 随时可在「菜单 → 系统设置」中关闭</div>
-          <div style="font-size:13.5px;font-weight:700;color:#536685;">启动游戏时会自动还原完整 1080×1920 屏幕并彻底释放触摸串口</div>
+          <div class="ob-preview-head">推荐机台环境开启 · 随时可在「菜单 → 系统设置」中调整</div>
+          <div style="font-size:13.5px;font-weight:700;color:#536685;">启动游戏时会自动还原完整全屏并彻底释放触摸串口与 USB 句柄</div>
         </div>`;
-      hint.textContent = "蓝键 = 暂不开启 ｜ 橙红键 = 开启开机自启";
-      blueTxt.textContent = "暂不自启";
-      redTxt.textContent = "开启自启";
+      hint.textContent = autoOn
+        ? "蓝键 = 保持当前设置 ｜ 橙红键 = 保持开启并继续"
+        : "蓝键 = 暂不开启 ｜ 橙红键 = 开启开机自启";
+      blueTxt.textContent = autoOn ? "保持不变" : "暂不自启";
+      redTxt.textContent = autoOn ? "继续" : "开启自启";
     } else {
       title.textContent = "基础配置已完成";
       desc.textContent = "接下来可以花 15 秒亲手试一遍主页翻页（快捷指令）和进游戏库，也可以直接跳过进入桌面。";
@@ -704,13 +735,20 @@
     if (step === 1) {
       state.onboardingBusy = true;
       try {
+        const hasExisting = (state.apps || []).length > 0;
         if (choice === "blue") {
-          await api("/api/config", "PUT", { desktop_apps: [] });
-          showToast("已留空主页，随时可点 + 添加");
+          if (hasExisting) {
+            showToast(`已保留现有 ${state.apps.length} 个主页软件`);
+          } else {
+            await api("/api/config", "PUT", { desktop_apps: [] });
+            showToast("已留空主页，随时可点 + 添加");
+          }
         } else {
-          const res = await api("/api/desktop-apps/import-desktop", "POST", { replace: true });
+          const res = await api("/api/desktop-apps/import-desktop", "POST", { replace: !hasExisting });
           state.iconVersion = Date.now();
-          showToast(`已导入 ${(res.apps || []).length} 个桌面软件`);
+          showToast(hasExisting
+            ? `已追加桌面快捷方式（当前共 ${(res.apps || []).length} 个）`
+            : `已导入 ${(res.apps || []).length} 个桌面软件`);
         }
         state.onboardingStep = 2;
         renderOnboardingStep();
@@ -724,8 +762,15 @@
     if (step === 2) {
       state.onboardingBusy = true;
       try {
-        await api("/api/autostart", "POST", { enabled: choice === "red" });
-        showToast(choice === "red" ? "已开启开机自启动" : "已跳过开机自启动");
+        const autoOn = !!state.lastStatus?.autostart_enabled;
+        if (choice === "red" && !autoOn) {
+          await api("/api/autostart", "POST", { enabled: true });
+          showToast("已开启开机自启动");
+        } else if (choice === "blue" && !autoOn) {
+          showToast("已跳过开机自启动");
+        } else {
+          showToast("已保持当前开机自启设置");
+        }
         state.onboardingStep = 3;
         renderOnboardingStep();
       } catch (e) {
@@ -878,6 +923,7 @@
         };
         probe.onerror = () => {
           if (state.lastWallpaperKey !== key) return;
+          state.lastWallpaperKey = "";
           [$("wpTop"), $("wpCircle"), $("wpSecTop"), $("wpSecCircle")].filter(Boolean).forEach((el) => {
             el.style.backgroundImage = "none";
             el.style.opacity = "0";
@@ -986,9 +1032,23 @@
     }
   }
 
+  function currentHomeContextKey() {
+    return `${state.page}:${state.homeSubPage}:${state.homeFlipGen}`;
+  }
+
+  function cancelPendingHomeFlip() {
+    clearTimeout(state.homeFlipTimer);
+    state.homeFlipTimer = null;
+    state.homeFlipGen++;
+    state.homeFlipping = false;
+  }
+
   function resetArmedCmd() {
     clearTimeout(state.armedCmd.timer);
     state.armedCmd.id = null;
+    state.armedCmd.armedAt = 0;
+    state.armedCmd.expiresAt = 0;
+    state.armedCmd.contextKey = "";
     state.armedCmd.timer = null;
     document.querySelectorAll("#homeAppGrid .mai-zone-tile.is-cmd.armed").forEach((el) => {
       el.classList.remove("armed");
@@ -1000,6 +1060,7 @@
 
   function selectCmdSlot(idx, withBurst = false) {
     if (idx < 0 || idx >= QUICK_COMMANDS.length) return;
+    if (state.selectedCmdIdx !== idx) resetArmedCmd();
     state.selectedCmdIdx = idx;
     document.querySelectorAll("#homeAppGrid .mai-zone-tile[data-cmd-idx]").forEach((el) => {
       el.classList.toggle("selected", Number(el.dataset.cmdIdx) === idx);
@@ -1011,22 +1072,48 @@
   }
 
   async function executeQuickCommand(cmd, idx = null) {
-    if (!cmd) return;
-    if (idx !== null) selectCmdSlot(idx, false);
-    if (cmd.confirm && state.armedCmd.id !== cmd.id) {
-      resetArmedCmd();
-      state.armedCmd.id = cmd.id;
-      const tile = document.querySelector(`#homeAppGrid .mai-zone-tile[data-cmd-id="${cmd.id}"]`);
-      if (tile) {
-        tile.classList.add("armed");
-        const nameEl = tile.querySelector(".dx-tile-name");
-        if (nameEl) nameEl.textContent = cmd.confirmLabel || "确认执行?";
-      }
-      showToast(`再次点击「${cmd.name}」或按 1 号键确认执行`);
-      state.armedCmd.timer = setTimeout(resetArmedCmd, 4000);
+    if (!cmd || state.homeFlipping || state.page !== "home" || state.homeSubPage !== 1 || state.cmdExecuting) return;
+    if (state.practiceActive && cmd.confirm) {
+      showToast("实操引导中已临时锁定危险指令，点击「跳过引导」即可退出引导");
       return;
     }
+    const prevArmedId = state.armedCmd.id;
+    const prevArmedAt = state.armedCmd.armedAt;
+    const prevExpiresAt = state.armedCmd.expiresAt;
+    const prevCtx = state.armedCmd.contextKey;
+    const ctxKey = currentHomeContextKey();
+    const now = performance.now();
+
+    if (idx !== null && state.selectedCmdIdx !== idx) {
+      selectCmdSlot(idx, false);
+    }
+
+    if (cmd.confirm) {
+      const isValidArmed = (prevArmedId === cmd.id && prevCtx === ctxKey && now <= prevExpiresAt);
+      if (!isValidArmed) {
+        resetArmedCmd();
+        state.armedCmd.id = cmd.id;
+        state.armedCmd.armedAt = now;
+        state.armedCmd.expiresAt = now + 4000;
+        state.armedCmd.contextKey = ctxKey;
+        const tile = document.querySelector(`#homeAppGrid .mai-zone-tile[data-cmd-id="${cmd.id}"]`);
+        if (tile) {
+          tile.classList.add("armed");
+          const nameEl = tile.querySelector(".dx-tile-name");
+          if (nameEl) nameEl.textContent = cmd.confirmLabel || "确认执行?";
+        }
+        showToast(`再次点击「${cmd.name}」或按 1 号键确认执行`);
+        state.armedCmd.timer = setTimeout(resetArmedCmd, 4000);
+        return;
+      }
+      // Enforce 450ms minimum human separation between arm and confirm so dual-channel echoes can NEVER penetrate!
+      if (now - prevArmedAt < 450) {
+        return;
+      }
+    }
+
     resetArmedCmd();
+    state.cmdExecuting = true;
     const slot = HOME_TOUCH_SLOTS[idx ?? QUICK_COMMANDS.findIndex((c) => c.id === cmd.id)];
     if (slot) spawnBurst(slot.cx, slot.cy, "#ff99c0");
     try {
@@ -1057,6 +1144,8 @@
       }
     } catch (e) {
       showToast(e.message || `${cmd.name} 执行失败`);
+    } finally {
+      setTimeout(() => { state.cmdExecuting = false; }, 220);
     }
   }
 
@@ -1072,8 +1161,9 @@
   }
 
   function flipHomeSubPage(dir = 1) {
-    if (state.homeFlipping) return;
+    if (state.homeFlipping || state.page !== "home") return;
     state.homeFlipping = true;
+    const gen = ++state.homeFlipGen;
     resetArmedCmd();
     const outCls = dir >= 0 ? "flip-out-next" : "flip-out-prev";
     const inCls = dir >= 0 ? "flip-in-next" : "flip-in-prev";
@@ -1092,16 +1182,24 @@
       t.classList.add(outCls);
     });
 
-    setTimeout(() => {
-      state.homeSubPage = state.homeSubPage === 0 ? 1 : 0;
-      state.homeGridSig = "";
-      renderHomeGrid(inCls);
-      state.homeFlipping = false;
-      if (state.practiceActive) {
-        if (state.practiceStep === 0 && state.homeSubPage === 1) {
-          advancePracticeTour(1);
-        } else if (state.practiceStep === 1 && state.homeSubPage === 0) {
-          advancePracticeTour(2);
+    clearTimeout(state.homeFlipTimer);
+    state.homeFlipTimer = setTimeout(() => {
+      try {
+        if (gen !== state.homeFlipGen || state.page !== "home") return;
+        state.homeSubPage = state.homeSubPage === 0 ? 1 : 0;
+        state.homeGridSig = "";
+        renderHomeGrid(inCls);
+        if (state.practiceActive) {
+          if (state.practiceStep === 0 && state.homeSubPage === 1) {
+            advancePracticeTour(1);
+          } else if (state.practiceStep === 1 && state.homeSubPage === 0) {
+            advancePracticeTour(2);
+          }
+        }
+      } finally {
+        if (gen === state.homeFlipGen) {
+          state.homeFlipping = false;
+          state.homeFlipTimer = null;
         }
       }
     }, 190);
@@ -1361,11 +1459,12 @@
     }
   }
 
-  // Unified handler for BOTH backend WS cabinet_button events AND direct keyboard input (q w e d c x z a)
+  // Unified handler for BOTH backend WS cabinet_button events AND direct keyboard fallback
   function handleRingAction(action) {
     const now = performance.now();
-    if (now - state.lastActionTs < 85) return; // dedupe WS + local keydown
-    state.lastActionTs = now;
+    // Per-action dedupe (never swallow distinct fast sequential keys like confirm -> back!)
+    if (now - (state.lastActionByKey[action] || 0) < 130) return;
+    state.lastActionByKey[action] = now;
 
     if (state.page === "onboard") {
       if (action === "back") {
@@ -1389,14 +1488,19 @@
         flashButton("#btnBackHome");
         setPage("home");
       } else if (action === "confirm") {
+        // Prevent residual confirm/A4 right after entering Select page from immediately launching a game!
+        if (now - state.lastPageChangeTs < 350) return;
         flashButton("#btnLaunchSelected");
         launchSelectedGame();
       }
     } else {
+      // Block stale-page commands while 3D ring flip transaction is mid-flight!
+      if (state.homeFlipping) return;
       if (action === "confirm") {
         flashButton("#btnGoSelect");
         setPage("select");
       } else if (action === "back") {
+        resetArmedCmd();
         flashButton("#btnHomeMenu");
         api("/api/panel/open", "POST", { tab: "start" });
       } else if (action === "left") {
@@ -1435,7 +1539,7 @@
     }
   }
 
-  // Handle HDX 34-zone serial touch events pushed from backend over /ws/events
+  // Handle HDX 34-zone serial/USB touch events pushed from backend over /ws/events
   function handleTouchEvent(msg) {
     const pressed = Array.isArray(msg.pressed) ? msg.pressed : [];
     if (!pressed.length) return;
@@ -1447,15 +1551,23 @@
     });
 
     const now = performance.now();
+    // Record per-zone touch timestamp so synthetic browser click on the same tile within 450ms is deduplicated!
+    pressed.forEach((z) => { state.lastTouchZoneTs[z] = now; });
 
-    // 2. Exact parity between outer physical buttons (q w e d c x z a) and adjacent inner A1..A8 touch zones!
-    for (const z of pressed) {
-      if (z in TOUCH_A_TO_ACTION) {
-        if (now - state.lastTouchActionTs >= 180) {
-          state.lastTouchActionTs = now;
-          handleRingAction(TOUCH_A_TO_ACTION[z]);
+    // Multi-zone priority (P2-11): on Home, if BOTH a B/E selection zone AND an A1/A8 execution zone are pressed in the same packet,
+    // prioritize selection only so we never accidentally launch the previously selected app!
+    const hasHomeSlotPress = state.page === "home" && pressed.some((z) => z in HOME_ZONE_TO_SLOT);
+
+    // 2. Exact parity between outer physical buttons (1~8号键) and adjacent inner A1..A8 touch zones!
+    if (!hasHomeSlotPress) {
+      for (const z of pressed) {
+        if (z in TOUCH_A_TO_ACTION) {
+          if (now - state.lastTouchActionTs >= 180) {
+            state.lastTouchActionTs = now;
+            handleRingAction(TOUCH_A_TO_ACTION[z]);
+          }
+          return;
         }
-        return;
       }
     }
 
@@ -1470,8 +1582,9 @@
     }
 
     if (state.page === "home") {
+      if (state.homeFlipping) return;
       if (state.homeSubPage === 1) {
-        // Page 2 (Quick Commands): B1..B8 touch directly selects & triggers (with 2-tap confirm for dangerous cmds)
+        // Page 2 (Quick Commands): B1..B8 touch directly selects & triggers (with 450ms-guarded 2-tap confirm for dangerous cmds)
         for (const z of pressed) {
           if (z in HOME_ZONE_TO_SLOT) {
             const idx = HOME_ZONE_TO_SLOT[z];
@@ -1540,6 +1653,10 @@
   function renderStatus(st) {
     if (!st) return;
     state.lastStatus = st;
+    if (st.panel_open || st.calibration_open || st.mode !== "debug" || st.game_running) {
+      resetArmedCmd();
+    }
+    if (state.practiceActive) renderPracticeTour();
     const cfg = st.config || {};
     state.lastConfig = cfg;
     applyGeometry(cfg, st);
@@ -1625,6 +1742,7 @@
     state.ws = ws;
     ws.onopen = () => {
       if (gen !== state.wsGen) return;
+      state.wsOpen = true;
       state.wsRetry = 0;
     };
     ws.onmessage = (ev) => {
@@ -1648,6 +1766,7 @@
     };
     ws.onclose = (ev) => {
       if (gen !== state.wsGen) return;
+      state.wsOpen = false;
       if (ev.code === 1008) return; // Origin policy violation: do not tight-loop
       const base = ev.code === 1013 ? 3000 : 1000;
       const delay = Math.min(15000, base * Math.pow(1.6, state.wsRetry)) + Math.floor(Math.random() * 400);
@@ -1701,6 +1820,15 @@
     });
 
     $("homeAppGrid").addEventListener("click", async (ev) => {
+      if (state.homeFlipping) return;
+      const anyTile = ev.target.closest("button[data-zone]");
+      if (anyTile) {
+        const z = anyTile.dataset.zone;
+        // Deduplicate synthetic click arriving right after a native serial/USB touch_event on the same zone!
+        if (z && performance.now() - (state.lastTouchZoneTs[z] || 0) < 450) {
+          return;
+        }
+      }
       const cmdTile = ev.target.closest("button[data-cmd-idx]");
       if (cmdTile) {
         const idx = Number(cmdTile.dataset.cmdIdx);
@@ -1822,16 +1950,25 @@
       arrowright: "right",
       escape: "back",
     };
+    window.addEventListener("blur", resetArmedCmd);
     window.addEventListener("keydown", (ev) => {
       if (ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey || ev.repeat || ev.isComposing) return;
-      if (state.lastStatus?.panel_open || state.lastStatus?.mode === "play") return;
       const key = ev.key.toLowerCase();
+      if (key === "escape" && state.practiceActive) {
+        stopPracticeTour(true);
+        return;
+      }
+      // Strictly obey backend authoritative input ownership (blocks pause, play, handoff, calibration, emergency yield)
+      const st = state.lastStatus;
+      if (st && (st.input_capture_allowed === false || st.panel_open || st.calibration_open || st.mode !== "debug")) return;
       if (NAV_KEY_MAP[key]) {
         handleRingAction(NAV_KEY_MAP[key]);
         return;
       }
       const cb = state.lastConfig?.cabinet_buttons;
       if (cb && cb.enabled === false) return;
+      // When WebSocket is connected and backend cabinet key capture is active, let backend be the single source of truth (zero double-trigger!)
+      if (state.wsOpen && st && st.input_capture_allowed === true) return;
       const bindings = (cb && cb.bindings && typeof cb.bindings === "object") ? cb.bindings : DEFAULT_LOCAL_KEY_MAP;
       const act = bindings[key];
       if (act) handleRingAction(act);

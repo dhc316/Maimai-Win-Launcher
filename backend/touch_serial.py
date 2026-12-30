@@ -202,7 +202,7 @@ class TouchSerialListener:
 
     def __init__(self, transport_factory=None, settle_delay: float = 0.12,
                  debounce_ms: float = 35.0, retry_interval: float = 2.0,
-                 clock=time.monotonic):
+                 clock=time.monotonic, *, baseline_first_frame=False):
         self._factory = transport_factory or Win32SerialTransport
         self._settle = max(0.0, settle_delay)
         self._debounce = debounce_ms / 1000
@@ -221,6 +221,8 @@ class TouchSerialListener:
         self._reason = ""
         self._error = ""
         self._active = 0
+        self._baseline_first_frame = baseline_first_frame
+        self._last_frame_port = None
 
     def start(self, config: dict, should_emit: Callable[[], bool],
               on_touch: Callable[[dict], None]):
@@ -336,7 +338,7 @@ class TouchSerialListener:
                         transport.purge()
                         if config["send_stat_on_open"]:
                             self._handshake(transport, cancel)
-                    self._listen(transport, cancel, should_emit, on_touch)
+                    self._listen(transport, cancel, should_emit, on_touch, config["port"])
             except Exception as exc:
                 with self._cv:
                     self._error = str(exc)
@@ -406,7 +408,10 @@ class TouchSerialListener:
                 last_edge[bit] = now
         return previous
 
-    def _listen(self, transport, cancel, should_emit, on_touch):
+    def _listen(self, transport, cancel, should_emit, on_touch, port):
+        # Legacy consumers expect a press on a fresh device. A reconnect to
+        # a previously sampled port must never replay a held contact.
+        baseline_pending = self._baseline_first_frame or self._last_frame_port == port
         buf = bytearray()
         last_edge = {}
         latest = 0
@@ -444,6 +449,12 @@ class TouchSerialListener:
                 with self._cv:
                     if cancel.is_set():
                         return
+                    if frames:
+                        self._last_frame_port = port
+                        if baseline_pending:  # Not a timeout or partial packet.
+                            self._active = mask
+                            baseline_pending = False
+                            continue
                     previous = self._active
                     self._active = active = self._debounced(previous, mask, last_edge, now)
                 if active != previous and not cancel.is_set():

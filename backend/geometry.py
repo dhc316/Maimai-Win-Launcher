@@ -168,6 +168,7 @@ def compute_zones(config: dict, monitor: dict, hud_visible: bool = True) -> dict
         shift = cw if side == "left" else -cw
         secondary = {"secondary_" + key: rect.offset(shift, 0)
                      for key, rect in rects.items() if key != "dock_bar"}
+        secondary["secondary_top"] = full.offset(shift, 0)
         rects.update(secondary)
         circles["secondary_bottom_circle"] = dict(circle, cx=cx + shift)
     rects["stage"] = stage
@@ -197,7 +198,7 @@ def classify_window_zone(win_rect: Rect, zones: dict, tolerance: int = 12) -> tu
     # Exact secondary containment takes priority over the primary frame
     # tolerance near the seam. Preserve the old primary classification margin.
     for prefix in (("secondary_", "") if zones.get("is_dual_screen") else ("",)):
-        top = Rect.from_dict(absolute[prefix + "top_full"])
+        top = Rect.from_dict(absolute[prefix + "top"])
         pad = 0 if prefix else tolerance
         if (win_rect.x >= top.x - pad and win_rect.y >= top.y - pad
                 and win_rect.right <= top.right + pad and win_rect.bottom <= top.bottom + pad):

@@ -14,7 +14,7 @@ from uuid import uuid4
 import psutil
 
 from . import autostart as startup_ops, geometry, icon_extract, touch_serial, win32_ops as native
-from .config import ConfigManager, executable_name
+from .config import MAX_DESKTOP_APPS, ConfigManager, executable_name
 from .geometry import Rect
 from .hid_input import CabinetHIDService, RING_KEYS
 from .led_output import CabinetLEDService
@@ -62,6 +62,12 @@ def _fits_monitor(area, monitor):
     r = Rect.from_dict(area)
     return (monitor["left"] <= r.x < r.right <= monitor["left"] + monitor["width"]
             and monitor["top"] <= r.y < r.bottom <= monitor["top"] + monitor["height"])
+
+
+class LaunchConflictError(RuntimeError):
+    """A game already owns or is acquiring the cabinet."""
+
+    detail = "游戏已在启动或运行中，请勿重复启动"
 
 
 class WindowGuardService:
@@ -134,6 +140,7 @@ class WindowGuardService:
         self.mode = self.config["mode"]
         self._previous_mode = None
         self.sinmai_running = False
+        self._game_exit_streak = 0
         self.sinmai_pids = []
         self.active_game_names = []
         self._launch_deadline = None
@@ -151,6 +158,7 @@ class WindowGuardService:
         self.desktop_visible = self.mode != "play"
         self.native_taskbar_hidden = False
         self.original_work_area = None
+        self._original_monitor = None
         self._locked_area = None
         self._monitor = self._select_monitor()
         self._zones = geometry.compute_zones(self.config, self._monitor, self.hud_visible)
@@ -216,10 +224,36 @@ class WindowGuardService:
         # Only a process scan can safely end the handoff.
         return self._launch_deadline is not None
 
+    def _yield_reason(self) -> str:
+        if self._stop.is_set():
+            return "stopped"
+        if self._emergency_yield:
+            return "emergency_yield"
+        if self._handing_off:
+            return "handing_off"
+        if self.game_running:
+            return "game_running"
+        if self._launch_pending():
+            return "launch_pending"
+        if self.fullscreen_yielding:
+            return "fullscreen_yielding"
+        if self.mode != "debug":
+            return "play_mode" if self.mode == "play" else "paused"
+        return ""
+
     def _can_hold_inputs(self) -> bool:
-        return (not self._stop.is_set() and not self._emergency_yield and not self._handing_off
-                and self.mode == "debug" and not self.game_running and not self.sinmai_running
-                and not self.fullscreen_yielding and not self._launch_pending())
+        return not self._yield_reason()
+
+    def _input_block_reason(self) -> str:
+        # The panel can consume cabinet events without yielding the ports.
+        reason = self._yield_reason()
+        if reason:
+            return reason
+        if self.calibration_open:
+            return "calibration_open"
+        if self.panel_open:
+            return "panel_open"
+        return "" if self.config["cabinet_buttons"].get("enabled", True) else "disabled"
 
     def _should_hold_touch_port(self) -> bool:
         sensor = self.config["touch_sensor"]
@@ -398,10 +432,8 @@ class WindowGuardService:
 
     def should_capture_cabinet_keys(self) -> bool:
         with self._lock:
-            if (self._stop.is_set() or self._emergency_yield or not self.config["cabinet_buttons"]["enabled"]
-                    or self.mode != "debug" or self.fullscreen_yielding or self.game_running
-                    or self._launch_deadline is not None or self._handing_off
-                    or self.calibration_open):
+            if (not self._can_hold_inputs() or self.calibration_open
+                    or not self.config["cabinet_buttons"].get("enabled", True)):
                 return False
             owner = self.ops.get_foreground_window_owner()
             if not owner["hwnd"] or owner["class_name"] == "#32770":
@@ -448,7 +480,8 @@ class WindowGuardService:
         if type(enabled) is not bool:
             raise ValueError("enabled must be boolean")
         with self._lock:
-            self.hardware_test_active = enabled and self.panel_open and self._can_hold_inputs()
+            self.hardware_test_active = (enabled and self.panel_open and self.panel_tab == "hwtest"
+                                         and self._can_hold_inputs())
             self._notify()
         return self.get_status()
 
@@ -655,9 +688,17 @@ class WindowGuardService:
                 else:
                     self._launch_seen = watched
             launch_finished = pending and self._launch_deadline is None
+            # Preserve the last snapshot and ownership across one empty poll.
+            # Still update launch observations above so a gap breaks PID continuity.
+            if self.game_running and not pids:
+                self._game_exit_streak += 1
+                if self._game_exit_streak < 2:
+                    return
+            self._game_exit_streak = 0
             if not pids and not self._launch_pending():
                 self._launch_watch = ""
-            if not launch_finished and pids == self.sinmai_pids and names == self.active_game_names:
+            if (not launch_finished and self.game_running == bool(pids)
+                    and pids == self.sinmai_pids and names == self.active_game_names):
                 return
             running = self.sinmai_running or pending
             previous_names, self.active_game_names = self.active_game_names, names
@@ -741,7 +782,7 @@ class WindowGuardService:
             pending = {}
             moved = False
             for win in self._managed_windows(rows):
-                if not win["is_occluded"]:
+                if not self._auto_move_candidate(win):
                     continue
                 hwnd = win["hwnd"]
                 rect = Rect.from_dict(win["rect"])
@@ -807,6 +848,8 @@ class WindowGuardService:
                 self._journal_state = None
             return
         state = dict(pid=os.getpid(), original_work_area=original, native_taskbar_hidden=hidden)
+        if original is not None and self._original_monitor is not None:
+            state["original_monitor"] = self._original_monitor
         if state == self._journal_state and path.exists():
             return
         stream = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
@@ -849,6 +892,12 @@ class WindowGuardService:
         # become the baseline for a new lock, including after a monitor change.
         self._journal_state = dict(state, native_taskbar_hidden=state.get("native_taskbar_hidden") is True)
         self.original_work_area = original
+        self._original_monitor = None
+        saved = state.get("original_monitor")
+        if (original is not None and isinstance(saved, dict)
+                and all(type(saved.get(k)) is int for k in ("index", "left", "top", "width", "height"))
+                and _fits_monitor(original, saved)):
+            self._original_monitor = saved
         if self._taskbar_restore_pending:
             self._set_native_taskbar_visible(True)
         self.restore_work_area()
@@ -883,17 +932,30 @@ class WindowGuardService:
             log.exception("Cannot update recovery journal %s", self._recovery_path)
             return False
 
+    def _monitor_shrank(self, original, monitor):
+        saved = self._original_monitor
+        if saved is None:
+            # Legacy journals lack display bounds. Only infer an origin when
+            # the old work area starts exactly at the selected display origin.
+            saved = dict(index=self.config["monitor_index"], left=original["x"], top=original["y"],
+                         width=original["width"], height=original["height"])
+        return (all(monitor[k] == saved[k] for k in ("index", "left", "top"))
+                and (monitor["width"] < saved["width"] or monitor["height"] < saved["height"]))
+
     def restore_work_area(self) -> bool:
         with self._lock:
             original = self.original_work_area
             if original is not None:
                 try:
-                    monitor = next((m for m in self.ops.enumerate_monitors()
-                                    if _fits_monitor(original, m)), None)
+                    monitors = self.ops.enumerate_monitors()
                 except OSError:
                     log.exception("Cannot enumerate monitors during recovery")
-                    monitor = None
+                    monitors = []
+                monitor = next((m for m in monitors if _fits_monitor(original, m)), None)
                 current = None
+                shrank = monitor is None and any(self._monitor_shrank(original, m) for m in monitors)
+                if shrank:
+                    log.warning("Discarding incompatible work area after resolution change: %r", original)
                 if monitor is not None:
                     # A failed first lock or a stale journal may need no repair.
                     if self._locked_area is None:
@@ -901,7 +963,7 @@ class WindowGuardService:
                     if current != original:
                         current = (original if self._try_set_work_area(original)
                                    else self._read_work_area(monitor))
-                if current != original:
+                if not shrank and current != original:
                     if current != self._locked_area:
                         self._locked_area = None
                     self._retry_restore_at = time.monotonic() + 30
@@ -910,6 +972,7 @@ class WindowGuardService:
                     self._save_recovery(original, self._taskbar_restore_pending)
                     return False
                 self._locked_area = self.original_work_area = None
+                self._original_monitor = None
                 self._retry_restore_at = None
             self._save_recovery(None, self._taskbar_restore_pending)
             return True
@@ -934,6 +997,8 @@ class WindowGuardService:
                 log.warning("No applicable work area backup: %r; skipping lock", original)
                 return
             original = original.copy()
+            self._original_monitor = {key: self._monitor[key]
+                                      for key in ("index", "left", "top", "width", "height")}
         if not self._save_recovery(original, self._taskbar_restore_pending):
             return
         self.original_work_area = original
@@ -1034,6 +1099,14 @@ class WindowGuardService:
                     Rect.from_dict(row["rect"]), self._zones)
             yield dict(row, zone=zone, is_occluded=hidden)
 
+    def _auto_move_candidate(self, win):
+        if win["is_minimized"] or not win["is_occluded"]:
+            return False
+        rect = Rect.from_dict(win["rect"])
+        m = self._monitor
+        return (max(rect.x, m["left"]) < min(rect.right, m["left"] + m["width"])
+                and max(rect.y, m["top"]) < min(rect.bottom, m["top"] + m["height"]))
+
     def get_windows(self) -> list[dict]:
         with self._lock:
             return list(self._managed_windows(self._external_windows()))
@@ -1043,11 +1116,13 @@ class WindowGuardService:
             return deepcopy(dict(self.config, mode=self.mode))
 
     def _status(self, windows):
+        block_reason = self._input_block_reason()
         sensor = self.config["touch_sensor"]
         touch = self.touch_listener.get_status() if self.touch_listener else dict(
             enabled=sensor["enabled"], port=sensor["port"], baudrate=sensor["baudrate"],
             connected=False, released=True, release_reason="", last_error="", active_zones=[])
         return dict(mode=self.mode, sinmai_running=self.sinmai_running, version=APP_VERSION,
+                    input_capture_allowed=not block_reason, input_block_reason=block_reason,
                     is_dual_screen=self._zones["is_dual_screen"],
                     display_preset=self._zones["display_preset"],
                     dual_primary_side=self._zones["primary_side"],
@@ -1210,13 +1285,14 @@ class WindowGuardService:
                            only_occluded: bool = False) -> dict:
         with self._lock:
             target = self._target(zone)
-            windows = [w for w in self.get_windows() if not only_occluded or w["is_occluded"]]
+            windows = [w for w in self.get_windows() if not only_occluded or self._auto_move_candidate(w)]
             rects = (geometry.tile_rects_in_zone(len(windows), target) if tile else
                      [geometry.fit_rect_into_zone(Rect.from_dict(w["rect"]), target)
                       for w in windows])
-            moved = sum(self._move(w["hwnd"], rect, False) for w, rect in zip(windows, rects))
+            moved = sum(bool(self._move(w["hwnd"], rect, False)) for w, rect in zip(windows, rects))
             self._notify()
-            return {"ok": True, "moved_count": moved}
+            return {"ok": True, "moved": moved, "attempted_count": len(windows),
+                    "moved_count": moved, "failed_count": len(windows) - moved}
 
     gather_windows = gather_all_windows
 
@@ -1303,6 +1379,10 @@ class WindowGuardService:
                 return game
         raise KeyError(game_id)
 
+    def _check_launch_conflict(self):
+        if self._handing_off or self._launch_pending() or self.game_running:
+            raise LaunchConflictError(LaunchConflictError.detail)
+
     @contextmanager
     def _game_handoff(self, game=True):
         if not game:
@@ -1311,6 +1391,7 @@ class WindowGuardService:
         # Suppress input from all devices before draining the first one.
         # The caller holds _touch_lock until launch has been registered.
         with self._lock:
+            self._check_launch_conflict()
             self._handing_off = True
             self.hardware_test_active = False
         try:
@@ -1322,11 +1403,15 @@ class WindowGuardService:
 
     @contextmanager
     def _launch_ready(self, game_id=None):
+        # Reject a request arriving while another thread drains hardware,
+        # even if that launch ultimately fails and never arms its deadline.
+        self._check_launch_conflict()
         # Keep poll/config/resume excluded from validation through _begin_launch.
         with self._touch_lock:
             with self._lock:
                 if self._stop.is_set():
                     raise RuntimeError("Guard is stopping")
+                self._check_launch_conflict()
                 sinmai = game_id is None
                 game = self.config["sinmai"] if sinmai else self._game(game_id)
                 raw = game.get("exe_path" if sinmai else "path", "").strip()
@@ -1374,33 +1459,49 @@ class WindowGuardService:
             self._notify(message)
             return {"ok": True, "pid": pid}
 
+    def _game_watch_for_app(self, path: str, resolved: str) -> str | None:
+        """None denotes an ordinary app. Keep the original link for ShellExecute."""
+        def identity(raw):
+            return os.path.normcase(os.path.abspath(os.path.expanduser(os.path.expandvars(raw.strip()))))
+
+        targets = {identity(path)}
+        if resolved:
+            targets.add(identity(resolved))
+        exe = executable_name(os.path.expandvars(resolved or path))
+        for game in self.config["games"]:
+            if game.get("path") and identity(game["path"]) in targets:
+                return game.get("watch_process") or exe
+        legacy = self.config["sinmai"]["exe_path"]
+        if legacy and identity(legacy) in targets:
+            return "Sinmai.exe"
+        if exe and exe.casefold() in {name.casefold() for name in _effective_game_processes(self.config)}:
+            return exe
+        return None
+
     def _launch_app(self, path, args, cwd, *, close_panel=False, **options):
         """A pinned/desktop shortcut can point at the very same game."""
         native.validate_launch(path, args, cwd)
+        resolved = (self.ops.resolve_shortcut_target(path)
+                    if os.path.expandvars(path.strip()).lower().endswith(".lnk") else "")
+        if self._handing_off:
+            with self._lock:
+                if self._game_watch_for_app(path, resolved) is not None:
+                    self._check_launch_conflict()
         with self._touch_lock:
             with self._lock:
                 if self._stop.is_set():
                     raise RuntimeError("Guard is stopping")
-                def identity(raw):
-                    return os.path.normcase(os.path.abspath(os.path.expanduser(os.path.expandvars(raw.strip()))))
-
-                target = identity(path)
-                match = next((g for g in self.config["games"] if g.get("path")
-                              and identity(g["path"]) == target), None)
-                legacy = self.config["sinmai"]["exe_path"]
-                exe = executable_name(path)
-                watched = bool(exe and exe.casefold() in {
-                    name.casefold() for name in _effective_game_processes(self.config)})
-                game = match is not None or (legacy and identity(legacy) == target) or watched
+                watch = self._game_watch_for_app(path, resolved)
+                if watch is not None:
+                    self._check_launch_conflict()
                 if close_panel and self.panel_open:
                     self.close_panel()
-            with self._game_handoff(game):
+            with self._game_handoff(watch is not None):
                 if self._stop.is_set():
                     raise RuntimeError("Guard is stopping")
                 pid = self.ops.launch_program(path, args, cwd, **options)
-                if game:
+                if watch is not None:
                     with self._lock:
-                        watch = match.get("watch_process", "") if match else (exe if watched else "Sinmai.exe")
                         self._begin_launch(pid, path, watch)
                         if self.config["auto_play_mode_on_sinmai"]:
                             self._enter_auto_play_locked()
@@ -1498,7 +1599,7 @@ class WindowGuardService:
             next_apps = [] if replace else self.config["desktop_apps"].copy()
             seen = {os.path.normcase(os.path.normpath(app["path"].strip())) for app in next_apps}
             for shortcut in shortcuts:
-                if len(next_apps) >= 16:
+                if len(next_apps) >= MAX_DESKTOP_APPS:
                     break
                 if not isinstance(shortcut, dict):
                     continue
@@ -1587,13 +1688,26 @@ class WindowGuardService:
             self._notify()
             return {"ok": True, "hud_visible": visible}
 
-    def open_panel(self, tab: str = "start") -> dict:
+    def _select_panel_tab(self, tab: str):
         if tab not in PANEL_TABS:
             raise ValueError(f"Invalid panel tab: {tab}")
+        self.panel_tab = tab
+        if tab != "hwtest":
+            self.hardware_test_active = False
+
+    def set_panel_tab(self, tab: str) -> dict:
+        with self._lock:
+            self._select_panel_tab(tab)
+            self._notify()
+            return {"ok": True, "panel_open": self.panel_open, "panel_tab": self.panel_tab,
+                    "hardware_test_active": self.hardware_test_active}
+
+    def open_panel(self, tab: str = "start") -> dict:
         with self._lock:
             if self.fullscreen_yielding:
                 return {"ok": False, "panel_open": False, "panel_tab": self.panel_tab}
-            self.panel_open, self.panel_tab = True, tab
+            self._select_panel_tab(tab)
+            self.panel_open = True
             self._reload_cabinet_keys()
             if self.on_panel_open:
                 self.on_panel_open(self.get_zones(), tab)

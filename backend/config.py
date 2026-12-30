@@ -14,6 +14,7 @@ from .geometry import DISPLAY_PRESETS
 
 _GAME_OPTIONS = {"run_as_admin": False}
 _APP_OPTIONS = {"icon_path": "", "run_as_admin": False}
+MAX_DESKTOP_APPS = 16
 
 DEFAULT_CONFIG = {
     "onboarding_completed": False,
@@ -354,12 +355,14 @@ class ConfigManager:
 
     def add_desktop_app(self, app_data: dict) -> list[dict]:
         with self._lock:
+            config = self.load()
+            if len(config["desktop_apps"]) >= MAX_DESKTOP_APPS:
+                raise ValueError("主页软件最多支持 16 个，请先移除不需要的项目")
             item = _merge(
                 {"args": "", "working_dir": "", "icon": "app", "color": "#0ea5e9"},
                 app_data,
             )
             item.setdefault("id", uuid4().hex)
-            config = self.load()
             config["desktop_apps"].append(item)
             return self.save(config)["desktop_apps"]
 

@@ -96,6 +96,10 @@ if sys.platform == "win32":
               w.HANDLE, c.POINTER(w.LPWSTR))
         _ole = c.WinDLL("ole32")
         _bind(_ole, "CoTaskMemFree", None, c.c_void_p)
+        _bind(_ole, "CoInitializeEx", w.LONG, c.c_void_p, w.DWORD)
+        _bind(_ole, "CoUninitialize", None)
+        _bind(_ole, "CoCreateInstance", w.LONG, c.c_void_p, c.c_void_p, w.DWORD,
+              c.c_void_p, c.POINTER(c.c_void_p))
     except (AttributeError, OSError):
         _ole = None
 
@@ -640,19 +644,8 @@ def validate_launch(path, args, working_dir):
             raise ValueError("Expected a local launch target")
 
 
-def launch_program(path: str, args: str = "", working_dir: str = "",
-                   run_as_admin: bool = False) -> int:
-    """Keep the caller's Windows argument quoting; never concatenate a shell command."""
-    validate_launch(path, args, working_dir)
-    if type(run_as_admin) is not bool:
-        raise ValueError("Expected boolean run_as_admin")
-    path = path.strip()
-    if path.lower().startswith(("ms-settings:", "http://", "https://")):
-        return _launch_target(path, "", "", use_shell=True, run_as_admin=False)
+def _local_launch_target(path: str) -> Path:
     target = Path(os.path.expandvars(path)).expanduser()
-    cwd = Path(os.path.expandvars(working_dir)).expanduser().resolve() if working_dir else None
-    if cwd and not cwd.is_dir():
-        raise FileNotFoundError(str(cwd))
     if target.name == path:
         # Never resolve default system commands relative to the working directory.
         system = _system_dir()
@@ -669,7 +662,71 @@ def launch_program(path: str, args: str = "", working_dir: str = "",
             raise FileNotFoundError(str(target))
     elif not target.exists():
         raise FileNotFoundError(str(target))
-    target = target.absolute()
+    return target.absolute()
+
+
+def _com_method(obj, slot, *types):
+    table = c.cast(obj, c.POINTER(c.POINTER(c.c_void_p))).contents
+    return c.WINFUNCTYPE(w.LONG, c.c_void_p, *types)(table[slot])
+
+
+def resolve_shortcut_target(path: str) -> str:
+    """Read a local ShellLink without executing it or invoking Resolve (UI/search)."""
+    if _ole is None or not isinstance(path, str):
+        return ""
+    link, persist = c.c_void_p(), c.c_void_p()
+    initialized = False
+    try:
+        path = path.strip()
+        if not os.path.expandvars(path).lower().endswith(".lnk"):
+            return ""
+        validate_launch(path, "", "")
+        source = _local_launch_target(path)
+        if not source.is_file():
+            return ""
+        hr = _ole.CoInitializeEx(None, 2)  # COINIT_APARTMENTTHREADED
+        initialized = hr >= 0
+        if not initialized and hr != -2147417850:  # RPC_E_CHANGED_MODE: already initialized
+            return ""
+        clsid = UUID("00021401-0000-0000-C000-000000000046").bytes_le
+        shell_link_w = UUID("000214F9-0000-0000-C000-000000000046").bytes_le
+        persist_file = UUID("0000010B-0000-0000-C000-000000000046").bytes_le
+        if _ole.CoCreateInstance(clsid, None, 1, shell_link_w, c.byref(link)) < 0:
+            return ""
+        query = _com_method(link, 0, c.c_void_p, c.POINTER(c.c_void_p))
+        if query(link, persist_file, c.byref(persist)) < 0:
+            return ""
+        load = _com_method(persist, 5, w.LPCWSTR, w.DWORD)
+        if load(persist, str(source), 0) < 0:  # STGM_READ
+            return ""
+        target = c.create_unicode_buffer(32768)
+        get_path = _com_method(link, 3, w.LPWSTR, c.c_int, c.c_void_p, w.DWORD)
+        if get_path(link, target, len(target), None, 4) != 0:  # SLGP_RAWPATH
+            return ""
+        return os.path.expandvars(target.value)
+    except (OSError, ValueError, RuntimeError, c.ArgumentError):
+        return ""
+    finally:
+        for obj in (persist, link):
+            if obj:
+                _com_method(obj, 2)(obj)  # IUnknown::Release
+        if initialized:
+            _ole.CoUninitialize()
+
+
+def launch_program(path: str, args: str = "", working_dir: str = "",
+                   run_as_admin: bool = False) -> int:
+    """Keep the caller's Windows argument quoting; never concatenate a shell command."""
+    validate_launch(path, args, working_dir)
+    if type(run_as_admin) is not bool:
+        raise ValueError("Expected boolean run_as_admin")
+    path = path.strip()
+    if path.lower().startswith(("ms-settings:", "http://", "https://")):
+        return _launch_target(path, "", "", use_shell=True, run_as_admin=False)
+    cwd = Path(os.path.expandvars(working_dir)).expanduser().resolve() if working_dir else None
+    if cwd and not cwd.is_dir():
+        raise FileNotFoundError(str(cwd))
+    target = _local_launch_target(path)
     ext = target.suffix.lower()
     use_shell = target.is_dir() or ext in {".bat", ".cmd", ".lnk", ".url"}
     # With no overrides, let the shortcut supply its own working directory.

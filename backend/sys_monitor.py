@@ -10,6 +10,7 @@ _DWORD = ct.c_uint32
 _QWORD = ct.c_uint64
 _GIB = 1024 ** 3
 _TTL = 2.0
+_MAX_ADAPTER_BUFFER = 256 * 1024
 
 
 class _MemoryStatus(ct.Structure):
@@ -73,18 +74,27 @@ class _WindowsSampler:
             self._adapters = None
         # WinINet and IP Helper can take tens of milliseconds even with no
         # remote I/O. Prime once before the guard starts, never on a push.
-        self._kind = self._read_network()
+        try:
+            self._kind = self._read_network()
+        except Exception:
+            self._kind = "Offline"
         self._requested = Event()
         Thread(target=self._poll_network, name="NetworkStatus", daemon=True).start()
 
     def _poll_network(self):
         # One process-wide worker. Sleep indefinitely when nobody reads
         # metrics, and coalesce requests from concurrent REST/WS consumers.
-        while self._requested.wait():
-            # Prefetch for the next snapshot, leaving time for the OS call.
-            sleep(_TTL - 0.1)
-            self._requested.clear()
-            self._kind = self._read_network()
+        while True:
+            try:
+                if not self._requested.wait():
+                    return
+                # Prefetch for the next snapshot, leaving time for the OS call.
+                sleep(_TTL - 0.1)
+                self._requested.clear()
+                self._kind = self._read_network()
+            except Exception:
+                # Retain the last good reading and service the next request.
+                sleep(2.0)
 
     def network_type(self):
         self._requested.set()
@@ -111,7 +121,9 @@ class _WindowsSampler:
             return None
         size = _DWORD(15 * 1024)
         # AF_UNSPEC; skip anycast, multicast, DNS and friendly names.
-        for _ in range(2):
+        for _ in range(4):  # Initial allocation plus at most three resizes.
+            if not ct.sizeof(_Adapter) <= size.value <= _MAX_ADAPTER_BUFFER:
+                return None
             buf = ct.create_string_buffer(size.value)
             result = self._adapters(0, 0x2E, None, buf, ct.byref(size))
             if result == 111:  # ERROR_BUFFER_OVERFLOW
@@ -122,7 +134,8 @@ class _WindowsSampler:
             fallback = None
             while ptr:
                 adapter = ptr.contents
-                if adapter.status == 1 and adapter.unicast and adapter.kind != 24:
+                if (adapter.status == 1 and adapter.unicast and adapter.kind not in (24, 131)
+                        and adapter.address_length and any(adapter.address[:adapter.address_length])):
                     if adapter.kind == 71:  # IF_TYPE_IEEE80211
                         return "WLAN"
                     if adapter.kind == 6:  # IF_TYPE_ETHERNET_CSMACD

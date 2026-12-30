@@ -101,7 +101,7 @@ class GeometryTests(unittest.TestCase):
     def test_scaled_tolerance(self):
         for w, h, limit in [(540, 960, 6), (2160, 3840, 24)]:
             zones = compute_zones(DEFAULT_CONFIG, dict(width=w, height=h))
-            top = Rect.from_dict(zones["absolute"]["top_full"])
+            top = Rect.from_dict(zones["absolute"]["top"])
             self.assertEqual(classify_window_zone(top.offset(0, limit), zones), ("top", False))
             self.assertEqual(classify_window_zone(top.offset(0, limit + 1), zones), ("occluded", True))
 
@@ -147,12 +147,15 @@ class GeometryTests(unittest.TestCase):
                                          dict(cx=x + w // 2, cy=cy, radius=w // 2, margin=margin))
                         for key, rect in {
                             "canvas": Rect(0, 0, w, h), "top_full": Rect(0, 0, w, top),
-                            "top": Rect(0, dock, w, top - dock), "circle_square": square,
+                            "top": Rect(0, 0, w, top) if i else Rect(0, dock, w, top - dock),
+                            "circle_square": square,
                             "circle_4_3": normal, "circle_wide": wide,
                         }.items():
                             expected = rect.offset(x, 0)
                             self.assertEqual(rel[prefix + key], expected.to_dict())
-                            if key != "canvas":
+                            if key == "top_full" and not i:
+                                self.assertEqual(classify_window_zone(expected, zones), ("occluded", True))
+                            elif key != "canvas":
                                 name = "top" if key == "top_full" else key
                                 self.assertEqual(classify_window_zone(expected, zones),
                                                  (prefix + name, False))
@@ -243,10 +246,23 @@ class GeometryTests(unittest.TestCase):
                 self.assertTrue(0 <= r.x < r.right <= w)
                 self.assertTrue(0 <= r.y < r.bottom <= h)
 
+    def test_dock_occludes_primary_only_while_visible(self):
+        monitor = dict(MONITOR, left=-2160, width=2160, top=80)
+        for visible in (True, False):
+            zones = compute_zones(DEFAULT_CONFIG, monitor, visible)
+            areas = zones["absolute"]
+            self.assertEqual(areas["secondary_top"], areas["secondary_top_full"])
+            bar = Rect.from_dict(areas["dock_bar"])
+            self.assertEqual(classify_window_zone(bar, zones),
+                             ("occluded", True) if visible else ("top", False))
+            self.assertEqual(classify_window_zone(Rect.from_dict(areas["secondary_top"]), zones),
+                             ("secondary_top", False))
+
     def test_classification(self):
         cases = [
             (Rect(20, 65, 800, 350), "top"),
-            (Rect(-12, -12, 1104, 474), "top"),
+            (Rect(-12, -12, 1104, 474), "occluded"),
+            (Rect(-12, 44, 1104, 418), "top"),
             (Rect(0, 13, 500, 450), "occluded"),
             (Rect(0, 500, 500, 200), "occluded"),
             (Rect(0, 1600, 400, 320), "occluded"),

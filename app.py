@@ -32,6 +32,8 @@ BASE_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).r
 HOST = "127.0.0.1"
 TASKBAR_TITLE = "Maimai-Win-Launcher Taskbar"
 DESKTOP_TITLE = "Maimai-Win-Launcher Desktop"
+SWP_NOOWNERZORDER = 0x0200
+PLACEMENT_FLAGS = win32_ops.SWP_NOZORDER | win32_ops.SWP_NOACTIVATE | SWP_NOOWNERZORDER
 log = logging.getLogger("backend.launcher")
 
 
@@ -124,12 +126,13 @@ class DesktopBridge:
         self.ready = False
         self.expanded = False
         self.visible = self.desktop_visible = True
+        self._rects = {}
         self._desktop_hwnds = []
         self._last_foreground = None
         self._needs_desktop_lower = False
         self._last_lower_attempt = 0.0
         self.panel_tab = None  # None means closed, even if the window is cached.
-        self.pending_monitor = None
+        self._pending_calibration = None
         self._picker_lock = threading.Lock()
 
     def create_hud(self, service, *, defer_updates=False):
@@ -139,7 +142,7 @@ class DesktopBridge:
         with self._lock:
             if self.zones is None:
                 self.zones = zones
-                self.visible = service.hud_visible
+                self.visible = service.hud_visible and not getattr(service, "fullscreen_yielding", False)
                 self.desktop_visible = service.desktop_visible
                 self.expanded = service.hud_expanded
             self.taskbar = self.webview.create_window(
@@ -217,16 +220,59 @@ class DesktopBridge:
             if self.taskbar is None:
                 return
             self.ready = True
-            self.geometry(self.zones, self.expanded)
+            # Visibility may have changed since the hidden windows were created.
             self.desktop_visibility(self.desktop_visible)
             self.visibility(self.visible)
+            self.geometry(self.zones, self.expanded)
             if self.panel_tab is not None:
                 self.open_panel(self.zones, self.panel_tab)
-            if self.pending_monitor:
-                self.open_calibration({"monitor": self.pending_monitor})
+            if self._pending_calibration:
+                self.open_calibration(self._pending_calibration)
 
     @staticmethod
-    def _place(window, rect):
+    def _window_hwnd(window):
+        # WinForms exposes an IntPtr; some webview versions expose hwnd directly.
+        # Do not coerce arbitrary proxies (including mocks) to integer handles.
+        hwnd = getattr(window, "hwnd", None)
+        if type(hwnd) is int and hwnd:
+            return hwnd
+        native = getattr(window, "native", None)
+        hwnd = getattr(native, "hwnd", None)
+        if type(hwnd) is int and hwnd:
+            return hwnd
+        handle = getattr(native, "Handle", None)
+        hwnd = handle.ToInt64() if hasattr(handle, "ToInt64") else handle
+        if type(hwnd) is int and hwnd:
+            return hwnd
+        # Older backends may only expose the title. Never guess between matches.
+        title = getattr(window, "title", None)
+        if isinstance(title, str) and title:
+            matches = win32_ops.find_hwnds_by_title_and_pid(title)
+            if len(matches) == 1:
+                return matches[0]
+        return None
+
+    @classmethod
+    def _place_native(cls, window, rect):
+        try:
+            hwnd = cls._window_hwnd(window)
+            if type(hwnd) is int and hwnd and win32_ops._u:
+                return bool(win32_ops._u.SetWindowPos(
+                    hwnd, 0, rect["x"], rect["y"], rect["width"], rect["height"], PLACEMENT_FLAGS))
+        except Exception:
+            log.debug("Native window placement unavailable", exc_info=True)
+        return False
+
+    def _place(self, name, rect):
+        self._rects[name] = rect.copy()
+        # pywebview move/resize can implicitly show a hidden WinForms window.
+        if ((name == "taskbar" and not self.visible)
+                or (name == "desktop" and not self.desktop_visible)
+                or (name == "panel" and self.panel_tab is None)):
+            return
+        window = getattr(self, name)
+        if self._place_native(window, rect):
+            return
         window.resize(rect["width"], rect["height"])
         window.move(rect["x"], rect["y"])
 
@@ -250,35 +296,40 @@ class DesktopBridge:
             if not self.ready:
                 return
             if self.desktop:
-                self._place(self.desktop, zones["absolute"]["desktop_full"])
+                self._place("desktop", zones["absolute"]["desktop_full"])
                 self.keep_desktop_bottom()
             if self.panel and self.panel_tab is not None:
-                self._place(self.panel, self._panel_rect(zones))
+                self._place("panel", self._panel_rect(zones))
 
     def expand(self, expanded):
         with self._lock:
             self.expanded = expanded
             if self.ready:
-                self._place(self.taskbar, self._hud_rect())
+                self._place("taskbar", self._hud_rect())
 
     def visibility(self, visible):
         with self._lock:
-            self.visible = visible
+            was_visible = self.visible
             if self.ready:
                 self.taskbar.show() if visible else self.taskbar.hide()
+            self.visible = visible
+            if self.ready and visible:
+                if not was_visible and "taskbar" in self._rects:
+                    self._place("taskbar", self._rects["taskbar"])
                 self._style_taskbar()
 
     def desktop_visibility(self, visible):
         with self._lock:
+            was_visible = self.desktop_visible
+            if self.ready and self.desktop:
+                self.desktop.show() if visible else self.desktop.hide()
             self.desktop_visible = visible
             if not visible:
                 self._last_foreground = None
-            if self.ready and self.desktop:
-                if visible:
-                    self.desktop.show()
-                    self.keep_desktop_bottom()
-                else:
-                    self.desktop.hide()
+            elif self.ready and self.desktop:
+                if not was_visible and "desktop" in self._rects:
+                    self._place("desktop", self._rects["desktop"])
+                self.keep_desktop_bottom()
 
     def open_panel(self, zones, tab="start"):
         with self._lock:
@@ -291,10 +342,10 @@ class DesktopBridge:
                     title="Maimai-Win-Launcher Panel", url=self.url + "/panel", frameless=True,
                     on_top=True, easy_drag=False, resizable=False, shadow=True,
                     background_color="#f8fafc", min_size=(1, 1), **rect)
-                self._track_popup(self.panel, "panel", self.service.close_panel)
+                self._track_popup(self.panel, "panel", self.service.close_panel, rect)
             else:
-                self._place(self.panel, rect)
                 self.panel.show()
+                self._place("panel", rect)
             try:
                 # Avoid waiting for page load under the guard lock. A newly
                 # loaded panel also receives the tab via status and events.
@@ -310,7 +361,15 @@ class DesktopBridge:
             if self.ready and self.panel:
                 self.panel.hide()
 
-    def _track_popup(self, window, name, notify_closed):
+    def _track_popup(self, window, name, notify_closed, rect):
+        self._rects[name] = rect.copy()
+
+        def shown():
+            # The native handle may only become available after creation.
+            with self._lock:
+                if getattr(self, name) is window and (name != "panel" or self.panel_tab is not None):
+                    self._place_native(window, self._rects[name])
+
         def closed():
             # Guard -> bridge, as in API callbacks. Ignore late events from a
             # previous instance and detach before the guard calls back into us.
@@ -321,29 +380,31 @@ class DesktopBridge:
                     setattr(self, name, None)
                 notify_closed()
 
+        window.events.shown += shown
         window.events.closed += closed
+        if window.events.shown.is_set():
+            shown()
 
     def open_calibration(self, zones):
         with self._lock:
-            mon = zones["monitor"]
             if not self.ready:
-                self.pending_monitor = mon
+                self._pending_calibration = zones
                 return
-            self.pending_monitor = None
+            self._pending_calibration = None
+            rect = zones["absolute"]["canvas"]
             if self.calibration:
-                self.calibration.resize(mon["width"], mon["height"])
-                self.calibration.move(mon["left"], mon["top"])
                 self.calibration.show()
+                self._place("calibration", rect)
                 return
             self.calibration = self.webview.create_window(
                 title="Maimai-Win-Launcher Calibration", url=self.url + "/calibration",
                 frameless=True, on_top=True, easy_drag=False, resizable=False, shadow=False,
-                x=mon["left"], y=mon["top"], width=mon["width"], height=mon["height"])
-            self._track_popup(self.calibration, "calibration", self.service.close_calibration)
+                **rect)
+            self._track_popup(self.calibration, "calibration", self.service.close_calibration, rect)
 
     def close_calibration(self):
         with self._lock:
-            self.pending_monitor = None
+            self._pending_calibration = None
             window, self.calibration = self.calibration, None
         if window:
             self._destroy_window(window)
@@ -398,7 +459,8 @@ class DesktopBridge:
     def destroy(self):
         with self._lock:
             self.ready = False
-            self.pending_monitor = self.panel_tab = None
+            self._pending_calibration = self.panel_tab = None
+            self._rects.clear()
             windows = self.calibration, self.panel, self.desktop, self.taskbar
             self.calibration = self.panel = self.desktop = self.taskbar = None
         for window in windows:
@@ -465,7 +527,7 @@ def _run(args):
                                      hotkey_manager=HotkeyManager(), on_quit=shutdown.set,
                                      cabinet_key_listener=CabinetKeyListener(),
                                      cabinet_io_listener=CabinetIOListener(),
-                                     touch_listener=TouchSerialListener(),
+                                     touch_listener=TouchSerialListener(baseline_first_frame=True),
                                      **callbacks)
         # The server resolves bundled pages relative to its module. In a
         # one-file build only persistent config and logs belong beside the exe.

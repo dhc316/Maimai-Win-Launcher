@@ -4,6 +4,7 @@ import base64
 from hashlib import sha256
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 from queue import Queue
 from tempfile import TemporaryDirectory
@@ -101,6 +102,50 @@ class LEDTests(unittest.TestCase):
         service._send((led.BLACK,) * 8, 3, final=True)
         self.assertEqual(port.close.call_count, 2)
 
+    def test_blackout_write_errors_warn_without_wedging_release(self):
+        written, port, usb_service = Event(), Mock(), Mock()
+        off = led.sega_frame((led.BLACK,) * 8)
+
+        def write(data):
+            if data == off:
+                raise OSError("last frame")
+            written.set()
+            return True
+
+        port.write.side_effect = usb_service.send_npro_led.side_effect = write
+        service = led.CabinetLEDService(None, usb_service, serial_factory=lambda *a: port)
+        service.start(dict(DEFAULT_CONFIG["led_output"], serial_port="COM4"))
+        self.addCleanup(service.release_sync, "end")
+        self.assertTrue(written.wait(1))
+        with self.assertLogs("backend.led_output", "WARNING"):
+            self.assertTrue(service.release_sync("game_launch"))
+        port.close.assert_called_once()
+        self.assertTrue(service.release_sync("game_launch"))
+        status = service.get_status()
+        self.assertTrue(status["released"])
+        self.assertEqual(status["last_error"], "")
+        self.assertIn("serial: last frame", status["blackout_error"])
+        self.assertIn("npro_winusb: last frame", status["blackout_error"])
+        port.write.side_effect = usb_service.send_npro_led.side_effect = None
+        self.assertTrue(service.resume())
+        self.assertEqual(service.get_status()["blackout_error"], "")
+
+    def test_blackout_warning_does_not_mask_a_fatal_close_failure(self):
+        port = Mock()
+        port.write.side_effect = OSError("write failed")
+        port.close.side_effect = OSError("still open")
+        service = led.CabinetLEDService(None, None)
+        service._serial = port
+        with self.assertLogs("backend.led_output", "WARNING"):
+            service._send((led.BLACK,) * 8, 0, final=True)
+        self.assertFalse(service.release_sync("game_launch"))
+        status = service.get_status()
+        self.assertIn("write failed", status["blackout_error"])
+        self.assertIn("still open", status["last_error"])
+        self.assertFalse(status["released"])
+        self.assertFalse(service.resume())
+        port.close.assert_called_once()
+
     def test_serial_unconfirmed_close_is_latched(self):
         written, port = Event(), Mock()
         port.write.side_effect = lambda data: written.set()
@@ -129,8 +174,11 @@ class LEDTests(unittest.TestCase):
         self.assertTrue(entered.wait(1))
         self.assertFalse(service.release_sync("game_launch", timeout=0.01))
         self.assertFalse(service.get_status()["released"])
+        self.assertIn("timed out", service.get_status()["last_error"])
+        self.assertFalse(service.resume())
         resume.set()
         self.assertTrue(service.release_sync("game_launch"))
+        self.assertEqual(service.get_status()["last_error"], "")
 
     def test_hid_reader_reuses_handle_and_reports_releases(self):
         device = hid.identify_device("vid_0e8f&pid_1224")
@@ -232,9 +280,9 @@ class UpdateTests(unittest.TestCase):
         self.path.write_bytes(b"old")
         self.data = bytes(range(256)) * 1025
         self.digest = sha256(self.data).hexdigest()
-        self.url = f"https://github.com/{up.GITHUB_REPO}/releases/download/v1.6.0/{up.ASSET}"
+        self.url = f"https://github.com/{up.GITHUB_REPO}/releases/download/v2.1.0/{up.ASSET}"
         self.asset = dict(name=up.ASSET, size=len(self.data), browser_download_url=self.url)
-        self.release = dict(tag_name="v1.6.0", assets=[self.asset], body="SHA256: " + self.digest.upper())
+        self.release = dict(tag_name="v2.1.0", assets=[self.asset], body="SHA256: " + self.digest.upper())
         self.network = Mock(side_effect=self.open_url)
         self.restart = Mock()
         self.updater = up.Updater(executable=self.path, frozen=True, opener=self.network, restart=self.restart)
@@ -258,15 +306,16 @@ class UpdateTests(unittest.TestCase):
 
     def test_metadata_and_update_eligibility(self):
         info = self.updater.check()
-        self.assertEqual(info, dict(current_version="1.5.0", latest_version="1.6.0", has_update=True,
+        self.assertEqual(up.APP_VERSION, "2.0.0")
+        self.assertEqual(info, dict(current_version="2.0.0", latest_version="2.1.0", has_update=True,
                          release_url=f"https://github.com/{up.GITHUB_REPO}/releases/latest",
                          asset_name=up.ASSET, asset_size=len(self.data), sha256=self.digest,
                          notes=self.release["body"], can_self_update=True))
-        self.release["tag_name"] = "v1.5.0"
+        self.release["tag_name"] = "v2.0.0"
         self.assertFalse(self.updater.check()["has_update"])
         with self.assertRaises(ValueError):
             self.updater.apply(True)
-        self.release["tag_name"] = "v1.6.0"
+        self.release["tag_name"] = "v2.1.0"
         self.asset["name"] = "setup.exe"
         self.assertFalse(self.updater.check()["can_self_update"])
 
@@ -296,6 +345,7 @@ class UpdateTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 up._Redirects(up.ASSET_HOSTS).redirect_request(None, None, 302, "", {}, url)
         self.asset["browser_download_url"] = self.url
+        self.assertTrue(self.updater.check()["can_self_update"])
         bad = BytesIO(self.data)
         bad.url = "https://outside.invalid/file"
         self.network.side_effect = [BytesIO(json.dumps(self.release).encode()), bad]
@@ -348,6 +398,61 @@ class UpdateTests(unittest.TestCase):
             self.updater.apply(True)
         self.assertEqual(self.new.read_bytes(), b"existing")
         self.assertEqual(self.path.read_bytes(), b"old")
+
+    def test_apply_rejects_changed_release_asset_or_digest_before_download(self):
+        self.asset["digest"] = "sha256:" + "0" * 64
+        self.assertFalse(self.updater.check()["can_self_update"])
+        del self.asset["digest"]
+        self.assertTrue(self.updater.check()["can_self_update"])
+        for obj, key, changed in [
+            (self.release, "tag_name", "v2.2.0"),
+            (self.release, "body", "SHA256: " + "1" * 64),
+            (self.asset, "size", len(self.data) + 1),
+            (self.asset, "browser_download_url", self.url + "?different"),
+        ]:
+            with self.subTest(key=key), patch.dict(obj, {key: changed}):
+                with self.assertRaisesRegex(ValueError, "Release changed"):
+                    self.updater.apply(True)
+        self.assertFalse(self.new.exists())
+        self.restart.assert_not_called()
+        self.assertTrue(all(c.args == (up.API_URL,) for c in self.network.call_args_list))
+
+    def test_stale_cleanup_is_limited_to_owned_regular_files_and_keeps_backup(self):
+        older, newest, unrelated, other = [
+            self.path.with_name(self.path.name + suffix)
+            for suffix in ("." + "a" * 32 + ".bak", "." + "b" * 32 + ".bak",
+                           ".manual.bak", ".other.new")]
+        for i, file in enumerate((self.new, older, newest, unrelated, other)):
+            file.write_bytes(b"stale")
+            os.utime(file, (1000000000 + i, 1000000000 + i))
+        self.updater.apply(True)
+        self.assertEqual(self.new.read_bytes(), self.data)
+        self.assertFalse(older.exists())
+        for file in (newest, unrelated, other):
+            self.assertEqual(file.read_bytes(), b"stale")
+
+    def test_locked_stage_is_not_truncated(self):
+        self.new.write_bytes(b"locked")
+        os.utime(self.new, (1000000000, 1000000000))
+        with patch.object(Path, "unlink", side_effect=PermissionError), self.assertRaises(FileExistsError):
+            self.updater.apply(True)
+        self.assertEqual(self.new.read_bytes(), b"locked")
+        self.restart.assert_not_called()
+
+    def test_script_restarts_verified_backup_after_startup_failure(self):
+        launch = Mock()
+        up.schedule_restart(self.path, self.digest, spawn=launch)
+        script = base64.b64decode(launch.call_args.args[0][-1]).decode("utf-16le")
+        self.assertEqual(launch.call_args.kwargs["env"]["MWL_OLD_SHA"], sha256(b"old").hexdigest())
+        steps = ["[IO.File]::Replace($new, $exe, $bak)", "Invalid installed update",
+                 "$proc = Start-Process -FilePath $exe @launch -PassThru",
+                 "$proc.WaitForExit(3000)", "$proc.HasExited -and $proc.ExitCode -ne 0",
+                 "throw 'Launcher startup failed'", "if (!$stopped) { throw }",
+                 "[IO.File]::Replace($bak, $exe, $new)", "[IO.File]::Move($bak, $exe)",
+                 "$env:MWL_OLD_SHA", "Start-Process -FilePath $exe @launch"]
+        index = 0
+        for step in steps:
+            index = script.index(step, index) + len(step)
 
     def test_script_does_not_interpolate_paths(self):
         launch = Mock()
