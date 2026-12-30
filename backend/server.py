@@ -490,7 +490,9 @@ def create_app(service: WindowGuardService, frontend_dir: Path | None = None, *,
                     continue
                 current = await run_in_threadpool(service.state_update)
                 refresh_at = loop.time() + 1.0
-                if event or current != last:
+                # Plain invalidations can coalesce to the same cached state.
+                # Toasts are events even when their accompanying state is equal.
+                if current != last or (event and "toast" in event):
                     await send({**current, **(event or {})})
                     last = current
 

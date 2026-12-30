@@ -43,6 +43,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.app.title, "Maimai-Win-Launcher")
         status = self.client.get("/api/status").json()
         self.assertEqual(set(status), {
+            "system_metrics", "is_dual_screen", "display_preset", "dual_primary_side",
             "version", "hardware_test_active", "led_output",
             "game_running", "active_game_names",
             "mode", "sinmai_running", "sinmai_pids", "auto_guard_enabled", "work_area_locked",
@@ -140,6 +141,47 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(zones["logical_screen"], {"width": 1200, "height": 1920})
         self.assertEqual(zones["scale"], 0.9)
         self.assertEqual(zones["relative"]["bottom_circle"]["cx"], 540)
+
+    def test_display_settings_secondary_routes_and_metrics(self):
+        status = self.client.get("/api/status").json()
+        self.assertIs(status["is_dual_screen"], False)
+        self.assertEqual(status["display_preset"], "auto")
+        self.assertEqual(status["dual_primary_side"], "left")
+        self.assertEqual(set(status["system_metrics"]), {
+            "cpu_percent", "memory_percent", "memory_used_gb", "memory_total_gb",
+            "network_online", "network_type", "uptime_seconds"})
+        for patch_data in ({"display_preset": "auto_2p"}, {"display_preset": False},
+                           {"dual_primary_side": "middle"}, {"dual_primary_side": 1}):
+            response = self.client.put("/api/config", json=patch_data)
+            self.assertEqual(response.status_code, 400)
+            self.assertIn(next(iter(patch_data)), response.json()["detail"])
+            self.assertEqual(self.manager.load(), DEFAULT_CONFIG)
+        for route in ("/api/windows/101/move", "/api/actions/gather"):
+            response = self.client.post(route, json={"zone": "secondary_top"})
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.json()["detail"], "Secondary screen zone requires dual-screen mode")
+        self.ops.move_window_to_rect.assert_not_called()
+        self.ops.enumerate_monitors.return_value = [dict(PRIMARY, width=2880, height=2560)]
+        with self.client.websocket_connect("/ws/events") as ws:
+            first = ws.receive_json()["status"]
+            self.assertEqual(first["system_metrics"], status["system_metrics"])
+            change = {"display_preset": "2k_2p", "dual_primary_side": "right"}
+            updated = self.client.put("/api/config", json=change).json()
+            pushed = ws.receive_json()["status"]
+            self.assertEqual(pushed, updated)
+            self.assertTrue(updated["is_dual_screen"])
+            for key, value in change.items():
+                self.assertEqual(updated[key], value)
+                self.assertEqual(updated["config"][key], value)
+        for zone in ("secondary_circle_4_3", "secondary_circle_wide",
+                     "secondary_circle_square", "secondary_top"):
+            target = updated["zones"]["absolute"][zone]
+            result = self.post("windows/101/move", {"zone": zone})
+            self.assertTrue(result["ok"])
+            self.assertLessEqual(result["rect"]["x"] + result["rect"]["width"], 1440)
+            self.assertEqual(self.post("actions/gather", {"zone": zone, "tile": True}),
+                             {"ok": True, "moved_count": 1})
+            self.ops.move_window_to_rect.assert_called_with(101, target, unmaximize=True, activate=False)
 
     def test_windows_and_actions(self):
         self.assertEqual(self.client.get("/api/windows").json(),
@@ -448,7 +490,7 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
         status = self.post("hardware-test/mode", {"enabled": True})
         self.assertTrue(status["hardware_test_active"])
-        self.assertEqual(status["version"], "1.3.0")
+        self.assertEqual(status["version"], "1.4.0")
         with self.client.websocket_connect("/ws/events") as ws:
             self.assertEqual(ws.receive_json()["type"], "state_update")
             self.guard.emit_cabinet_button("q", "top_left")
@@ -782,6 +824,30 @@ class EventDisconnectTests(unittest.IsolatedAsyncioTestCase):
         self.ws.accept.side_effect = WebSocketDisconnect(code=1006)
         await self.events(self.ws)
         self.service.subscribe.assert_not_called()
+
+    async def test_same_metrics_coalesce_but_toasts_and_refresh_are_sent(self):
+        plain = {"type": "state_update"}
+        toast = dict(plain, toast={"level": "info", "message": "Ready"})
+        first = dict(plain, status={"system_metrics": {"uptime_seconds": 100}})
+        changed = dict(plain, status={"system_metrics": {"uptime_seconds": 102}})
+        events = iter((plain, toast, plain))
+
+        def snapshot():
+            event = next(events, None)
+            if event is None:
+                return changed
+            self.service.subscribe.call_args.args[0](event)
+            return first
+
+        async def send(message):
+            if message == changed:
+                raise WebSocketDisconnect(code=1000)
+
+        self.service.state_update.side_effect = snapshot
+        self.ws.send_json.side_effect = send
+        await self.run_socket()
+        self.assertEqual(self.ws.send_json.await_args_list,
+                         [call(first), call({**first, **toast}), call(changed)])
 
     async def test_session_cancel_during_publisher_cleanup(self):
         sending = asyncio.Event()

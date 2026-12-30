@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from backend.config import ConfigManager, DEFAULT_CONFIG
 from backend.geometry import (
-    Rect, classify_window_zone, compute_circle_inscribed_4_3, compute_circle_inscribed_square,
+    DISPLAY_PRESETS, Rect, classify_window_zone, compute_circle_inscribed_4_3, compute_circle_inscribed_square,
     compute_circle_inscribed_wide, compute_zones, fit_rect_into_zone,
     point_in_circle, rect_in_circle, tile_rects_in_zone,
 )
@@ -104,6 +104,96 @@ class GeometryTests(unittest.TestCase):
             top = Rect.from_dict(zones["absolute"]["top_full"])
             self.assertEqual(classify_window_zone(top.offset(0, limit), zones), ("top", False))
             self.assertEqual(classify_window_zone(top.offset(0, limit + 1), zones), ("occluded", True))
+
+    def test_native_resolution_matrix(self):
+        # Reference coordinates on a single half, including non-integer 2K scaling.
+        cases = [
+            ("1080p", 1080, 1920, 450, 56, 1380, 16, Rect(121, 1066, 838, 628),
+             Rect(170, 1010, 740, 740), Rect(84, 1123, 912, 513)),
+            ("2k", 1440, 2560, 600, 75, 1840, 21, Rect(161, 1421, 1118, 838),
+             Rect(226, 1346, 988, 988), Rect(111, 1497, 1218, 685)),
+            ("4k", 2160, 3840, 900, 112, 2760, 32, Rect(242, 2132, 1676, 1256),
+             Rect(340, 2020, 1480, 1480), Rect(167, 2246, 1826, 1027)),
+        ]
+        self.assertEqual(len(DISPLAY_PRESETS), 7)
+        self.assertIsNone(DISPLAY_PRESETS["auto"][0])
+        for resolution, w, h, top, dock, cy, margin, normal, square, wide in cases:
+            for players, side, auto in product((1, 2), ("left", "right"), (False, True)):
+                dual = players == 2
+                width = w * players
+                preset = f"{resolution}_{players}p"
+                self.assertEqual(DISPLAY_PRESETS[preset][:3], (dual, width, h))
+                preset = "auto" if auto else preset
+                with self.subTest(resolution=resolution, players=players, preset=preset, side=side):
+                    cfg = dict(DEFAULT_CONFIG, display_preset=preset, dual_primary_side=side)
+                    zones = compute_zones(cfg, dict(width=width, height=h))
+                    self.assertIs(zones["is_dual_screen"], dual)
+                    self.assertEqual(zones["display_preset"], preset)
+                    self.assertEqual(zones["primary_side"], side)
+                    self.assertEqual(zones["stage_logical"], dict(width=1080 * players, height=1920))
+                    rel = zones["relative"]
+                    self.assertEqual(rel, zones["absolute"])
+                    self.assertEqual(rel["stage"], Rect(0, 0, width, h).to_dict())
+                    self.assertEqual(rel["desktop_full"], rel["stage"])
+                    primary_x = w if dual and side == "right" else 0
+                    self.assertEqual(rel["dock_bar"], Rect(primary_x, 0, w, dock).to_dict())
+                    self.assertNotIn("secondary_dock_bar", rel)
+                    if not dual:
+                        self.assertFalse(any(key.startswith("secondary_") for key in rel))
+                    for i in range(players):
+                        prefix = "secondary_" if i else ""
+                        x = w - primary_x if i else primary_x
+                        self.assertEqual(rel[prefix + "bottom_circle"],
+                                         dict(cx=x + w // 2, cy=cy, radius=w // 2, margin=margin))
+                        for key, rect in {
+                            "canvas": Rect(0, 0, w, h), "top_full": Rect(0, 0, w, top),
+                            "top": Rect(0, dock, w, top - dock), "circle_square": square,
+                            "circle_4_3": normal, "circle_wide": wide,
+                        }.items():
+                            expected = rect.offset(x, 0)
+                            self.assertEqual(rel[prefix + key], expected.to_dict())
+                            if key != "canvas":
+                                name = "top" if key == "top_full" else key
+                                self.assertEqual(classify_window_zone(expected, zones),
+                                                 (prefix + name, False))
+
+    def test_auto_boundaries_and_forced_preset(self):
+        for w, h, dual in [(1920, 1080, False), (2560, 1440, False), (1080, 1080, False),
+                           (1350, 1000, True), (1351, 1000, False), (2181, 1920, True)]:
+            with self.subTest(w=w, h=h):
+                zones = compute_zones(DEFAULT_CONFIG, dict(width=w, height=h))
+                self.assertIs(zones["is_dual_screen"], dual)
+                if not dual:
+                    self.assertEqual(zones["relative"]["canvas"], zones["relative"]["stage"])
+        for preset, w, h, expected in [
+            ("1080p_1p", 2160, 1920, Rect(540, 0, 1080, 1920)),
+            ("4k_2p", 1920, 1080, Rect(352, 0, 1216, 1080)),
+            ("2k_2p", 2001, 1920, Rect(0, 71, 2000, 1778)),
+            ("auto", 2181, 1920, Rect(10, 0, 2160, 1920)),
+        ]:
+            zones = compute_zones(dict(DEFAULT_CONFIG, display_preset=preset), dict(width=w, height=h))
+            rel = zones["relative"]
+            self.assertEqual(rel["stage"], expected.to_dict())
+            if zones["is_dual_screen"]:
+                self.assertEqual(Rect.from_dict(rel["canvas"]).right, rel["secondary_canvas"]["x"])
+
+    def test_secondary_offsets_hidden_hud_and_circle_edge(self):
+        zones = compute_zones(dict(DEFAULT_CONFIG, dual_primary_side="right"),
+                              dict(width=2160, height=1920, left=-2160, top=80), False)
+        absolute = zones["absolute"]
+        self.assertEqual(absolute["secondary_top"], absolute["secondary_top_full"])
+        for name, rel in zones["relative"].items():
+            if name.endswith("bottom_circle"):
+                expected = dict(rel, cx=rel["cx"] - 2160, cy=rel["cy"] + 80)
+            else:
+                expected = Rect.from_dict(rel).offset(-2160, 80).to_dict()
+            self.assertEqual(absolute[name], expected)
+        self.assertEqual(classify_window_zone(Rect(-1090, 100, 10, 50), zones), ("secondary_top", False))
+        # Inside the real circle but outside the primary half-margin.
+        edge = Rect(-1620 + 470, 1460 - 32, 68, 64)
+        self.assertEqual(classify_window_zone(edge, zones), ("secondary_circle_square", False))
+        self.assertEqual(classify_window_zone(edge.offset(2, 0), zones), ("occluded", True))
+        self.assertEqual(classify_window_zone(Rect(-1250, 1400, 300, 100), zones), ("occluded", True))
 
     def test_circle_4_3(self):
         self.assertEqual(compute_circle_inscribed_4_3(540, 1380, 540), Rect(121, 1066, 838, 628))

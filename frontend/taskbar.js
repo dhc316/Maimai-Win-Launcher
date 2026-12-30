@@ -64,9 +64,11 @@
 
   function renderWindows(windows) {
     state.windows = windows || [];
-    const sig = JSON.stringify(
-      state.windows.map((w) => [w.hwnd, w.title, w.process_name, w.is_foreground, w.is_occluded, w.is_minimized])
-    );
+    const isDual = !!state.status?.is_dual_screen;
+    const sig = JSON.stringify([
+      isDual,
+      state.windows.map((w) => [w.hwnd, w.title, w.process_name, w.is_foreground, w.is_occluded, w.is_minimized]),
+    ]);
     if (sig === state.winsSig) return;
     state.winsSig = sig;
     const list = $("taskList");
@@ -86,6 +88,7 @@
           .filter(Boolean)
           .join(" ");
         const label = w.title || w.process_name || "窗口";
+        const secBtn = isDual ? `<button class="task-mini" data-act="sec" data-hwnd="${w.hwnd}" title="移到 2P 副圆屏">2P</button>` : "";
         return `
           <div class="${cls}" data-hwnd="${w.hwnd}" title="${escapeHtml(label)} (${escapeHtml(w.process_name)})">
             <span class="task-dot"></span>
@@ -93,6 +96,7 @@
             <span class="task-mini-acts">
               <button class="task-mini" data-act="top" data-hwnd="${w.hwnd}" title="移到上屏">上</button>
               <button class="task-mini" data-act="circle" data-hwnd="${w.hwnd}" title="适配圆屏">圆</button>
+              ${secBtn}
               <button class="task-mini x" data-act="close" data-hwnd="${w.hwnd}" title="关闭窗口">×</button>
             </span>
           </div>`;
@@ -188,6 +192,8 @@
           const z = state.status?.work_area_zone || "circle_4_3";
           const target = z === "top" ? "circle_4_3" : z;
           await api(`/api/windows/${hwnd}/move`, "POST", { zone: target, activate: true });
+        } else if (act === "sec") {
+          await api(`/api/windows/${hwnd}/move`, "POST", { zone: "secondary_circle_4_3", activate: true });
         } else if (act === "close") {
           await api(`/api/windows/${hwnd}/close`, "POST");
         }

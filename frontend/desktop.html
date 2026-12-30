@@ -1407,11 +1407,181 @@
       0% { opacity: 0; transform: translateX(-50%) translateY(-14px) scale(0.88); }
       100% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
     }
+
+    /* ===== Dual-Screen 2P Companion Half & Live System Monitor ===== */
+    .cab-half {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+    }
+    .cab-half.hidden { display: none; }
+
+    .sec-top-card {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      background: rgba(255, 255, 255, 0.88);
+      border: 3px solid rgba(255, 255, 255, 0.96);
+      border-radius: 26px;
+      padding: 20px 24px 18px;
+      box-shadow: 0 14px 30px rgba(72, 92, 165, 0.16);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .sec-top-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 15px;
+      font-weight: 800;
+      color: #4f6491;
+    }
+    .sec-metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .sec-metric-box {
+      background: rgba(244, 249, 255, 0.92);
+      border: 2px solid rgba(162, 198, 244, 0.55);
+      border-radius: 18px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .sec-metric-label {
+      font-size: 12.5px;
+      font-weight: 800;
+      color: #5b7198;
+      letter-spacing: 0.4px;
+    }
+    .sec-metric-val {
+      font-size: 26px;
+      font-weight: 900;
+      color: #1f3358;
+      line-height: 1.15;
+    }
+    .sec-metric-sub {
+      font-size: 12px;
+      font-weight: 700;
+      color: #6b80a6;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .sec-circle-hub {
+      position: absolute;
+      inset: 0;
+      z-index: 4;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 130px 120px;
+      text-align: center;
+      gap: 18px;
+    }
+    .sec-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 20px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.9);
+      border: 2px solid rgba(101, 224, 242, 0.72);
+      color: #2b548f;
+      font-size: 15px;
+      font-weight: 900;
+      letter-spacing: 1px;
+      box-shadow: 0 8px 20px rgba(72, 92, 165, 0.14);
+    }
+    .sec-clock-card {
+      width: 560px;
+      background: rgba(255, 255, 255, 0.88);
+      border: 3px solid rgba(255, 255, 255, 0.98);
+      border-radius: 34px;
+      padding: 30px 36px 26px;
+      box-shadow: 0 18px 40px rgba(68, 92, 168, 0.2);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .sec-big-time {
+      font-size: 98px;
+      font-weight: 900;
+      letter-spacing: 3px;
+      line-height: 1;
+      color: #1f3358;
+    }
+    .sec-big-date {
+      font-size: 22px;
+      font-weight: 800;
+      color: #4f6794;
+    }
+    .sec-bars {
+      width: 100%;
+      margin-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .sec-bar-row {
+      display: grid;
+      grid-template-columns: 58px 1fr 56px;
+      align-items: center;
+      gap: 12px;
+      font-size: 14px;
+      font-weight: 800;
+      color: #364e7a;
+    }
+    .sec-bar-track {
+      height: 12px;
+      border-radius: 999px;
+      background: rgba(154, 188, 232, 0.32);
+      overflow: hidden;
+    }
+    .sec-bar-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #4ce5d4 0%, #3aa8f8 55%, #b98aff 100%);
+      transition: width 0.45s ease;
+    }
+    .sec-bar-fill.mem {
+      background: linear-gradient(90deg, #74b8ff 0%, #a98bff 55%, #ff85b3 100%);
+    }
+    .sec-device-pill {
+      margin-top: 4px;
+      padding: 8px 18px;
+      border-radius: 999px;
+      background: rgba(235, 245, 255, 0.92);
+      border: 2px solid rgba(150, 194, 248, 0.55);
+      font-size: 14px;
+      font-weight: 800;
+      color: #33558c;
+    }
+    .sec-hint {
+      font-size: 15px;
+      font-weight: 800;
+      color: #324a78;
+      background: rgba(255, 255, 255, 0.8);
+      padding: 8px 20px;
+      border-radius: 999px;
+      box-shadow: 0 6px 16px rgba(68, 92, 168, 0.12);
+    }
   </style>
 </head>
 <body>
   <div class="cab-stage" id="cabStage">
     <div class="logical-stage" id="logicalStage">
+    <div class="cab-half" id="primaryHalf">
     <!-- ===== TOP 12:5 SUB-SCREEN ===== -->
     <section class="top-screen" id="topScreen">
       <!-- Real maimai DX PRiSM PLUS Animated Background (Top Screen) -->
@@ -1467,6 +1637,9 @@
           <span class="dx-chip">游戏库 <span id="chipGames">1</span></span>
           <span class="dx-chip">触屏 <span id="chipTouch">待连接</span></span>
           <span class="dx-chip hidden" id="chipHidWrap">HID <span id="chipHid">未连接</span></span>
+          <span class="dx-chip">CPU <span id="chipCpu">--%</span></span>
+          <span class="dx-chip">内存 <span id="chipMem">--%</span></span>
+          <span class="dx-chip">网络 <span id="chipNet">检测中</span></span>
         </div>
       </div>
 
@@ -1734,6 +1907,96 @@
         <div class="dx-toast hidden" id="dxToast"></div>
       </div>
     </section>
+    </div>
+
+    <!-- ===== SECONDARY 2P COMPANION HALF (Shown in 2P Dual-Screen Presets) ===== -->
+    <div class="cab-half hidden" id="secondaryHalf">
+      <section class="top-screen" id="secTopScreen">
+        <div class="prism-bg is-top" aria-hidden="true">
+          <div class="prism-pattern"></div>
+          <div class="prism-auroras">
+            <div class="prism-aurora-layer prism-aurora-front"></div>
+            <div class="prism-aurora-layer prism-aurora-back"></div>
+          </div>
+          <div class="prism-shines-bg"></div>
+          <div class="prism-moon"></div>
+          <div class="prism-rainbow"></div>
+          <div class="prism-bottom-clouds"></div>
+        </div>
+        <div class="wp-layer" id="wpSecTop"></div>
+
+        <div class="sec-top-card">
+          <div class="sec-top-header">
+            <span>2P 副屏 · 实时系统监控仪表盘</span>
+            <span class="top-prism-pill">DUAL CABINET</span>
+          </div>
+          <div class="sec-metrics-grid">
+            <div class="sec-metric-box">
+              <span class="sec-metric-label">CPU 占用</span>
+              <span class="sec-metric-val" id="secCpuVal">--%</span>
+              <span class="sec-metric-sub">实时负载</span>
+            </div>
+            <div class="sec-metric-box">
+              <span class="sec-metric-label">内存使用</span>
+              <span class="sec-metric-val" id="secMemVal">--%</span>
+              <span class="sec-metric-sub" id="secMemDetail">-- / -- GB</span>
+            </div>
+            <div class="sec-metric-box">
+              <span class="sec-metric-label">网络状态</span>
+              <span class="sec-metric-val" id="secNetVal">检测中</span>
+              <span class="sec-metric-sub" id="secNetSub">主机连接</span>
+            </div>
+            <div class="sec-metric-box">
+              <span class="sec-metric-label">运行时长</span>
+              <span class="sec-metric-val" id="secUptimeVal">0m</span>
+              <span class="sec-metric-sub">本次开机</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="circle-screen" id="secCircleScreen">
+        <div class="circle-inner-frame">
+          <div class="prism-bg is-circle" aria-hidden="true">
+            <div class="prism-pattern"></div>
+            <div class="prism-auroras">
+              <div class="prism-aurora-layer prism-aurora-front"></div>
+              <div class="prism-aurora-layer prism-aurora-back"></div>
+            </div>
+            <div class="prism-shines-bg"></div>
+            <div class="prism-moon"></div>
+            <div class="prism-rainbow-back"></div>
+            <div class="prism-rainbow"></div>
+            <div class="prism-rainbow-bottom"></div>
+            <div class="prism-bottom-clouds"></div>
+          </div>
+          <div class="wp-layer" id="wpSecCircle"></div>
+          <div class="circle-rim-gloss"></div>
+
+          <div class="sec-circle-hub">
+            <div class="sec-badge">2P 副屏扩展区 · PRiSM PLUS</div>
+            <div class="sec-clock-card">
+              <div class="sec-big-time" id="secBigTime">18:00</div>
+              <div class="sec-big-date" id="secBigDate">12月30日 · 星期三</div>
+              <div class="sec-bars">
+                <div class="sec-bar-row">
+                  <span>CPU</span>
+                  <div class="sec-bar-track"><div class="sec-bar-fill" id="secCpuBar"></div></div>
+                  <span id="secCpuPct">--%</span>
+                </div>
+                <div class="sec-bar-row">
+                  <span>内存</span>
+                  <div class="sec-bar-track"><div class="sec-bar-fill mem" id="secMemBar"></div></div>
+                  <span id="secMemPct">--%</span>
+                </div>
+              </div>
+              <div class="sec-device-pill" id="secDeviceSummary">标准手台待机</div>
+            </div>
+            <div class="sec-hint">可在 1P 顶部任务栏或「窗口管理」一键将调试窗口移至 2P 圆屏</div>
+          </div>
+        </div>
+      </section>
+    </div>
     </div>
   </div>
 

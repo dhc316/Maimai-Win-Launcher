@@ -236,7 +236,7 @@ class DesktopBridge:
     @staticmethod
     def _panel_rect(zones):
         rect = zones["absolute"]["circle_square"]
-        bounds = zones["absolute"]["desktop_full"]
+        bounds = zones["absolute"]["canvas" if zones.get("is_dual_screen") else "desktop_full"]
         width = min(rect["width"], bounds["width"])
         height = min(rect["height"], bounds["height"])
         x = max(bounds["x"], min(rect["x"], bounds["x"] + bounds["width"] - width))

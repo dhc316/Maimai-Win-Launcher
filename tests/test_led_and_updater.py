@@ -232,9 +232,9 @@ class UpdateTests(unittest.TestCase):
         self.path.write_bytes(b"old")
         self.data = bytes(range(256)) * 1025
         self.digest = sha256(self.data).hexdigest()
-        self.url = f"https://github.com/{up.GITHUB_REPO}/releases/download/v1.4.0/{up.ASSET}"
+        self.url = f"https://github.com/{up.GITHUB_REPO}/releases/download/v1.5.0/{up.ASSET}"
         self.asset = dict(name=up.ASSET, size=len(self.data), browser_download_url=self.url)
-        self.release = dict(tag_name="v1.4.0", assets=[self.asset], body="SHA256: " + self.digest.upper())
+        self.release = dict(tag_name="v1.5.0", assets=[self.asset], body="SHA256: " + self.digest.upper())
         self.network = Mock(side_effect=self.open_url)
         self.restart = Mock()
         self.updater = up.Updater(executable=self.path, frozen=True, opener=self.network, restart=self.restart)
@@ -258,11 +258,11 @@ class UpdateTests(unittest.TestCase):
 
     def test_metadata_and_update_eligibility(self):
         info = self.updater.check()
-        self.assertEqual(info, dict(current_version="1.3.0", latest_version="1.4.0", has_update=True,
+        self.assertEqual(info, dict(current_version="1.4.0", latest_version="1.5.0", has_update=True,
                          release_url=f"https://github.com/{up.GITHUB_REPO}/releases/latest",
                          asset_name=up.ASSET, asset_size=len(self.data), sha256=self.digest,
                          notes=self.release["body"], can_self_update=True))
-        self.release["tag_name"] = "v1.3.0"
+        self.release["tag_name"] = "v1.4.0"
         self.assertFalse(self.updater.check()["has_update"])
         with self.assertRaises(ValueError):
             self.updater.apply(True)

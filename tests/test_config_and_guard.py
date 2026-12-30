@@ -435,6 +435,8 @@ class ConfigTests(unittest.TestCase):
         }
         self.path.write_text(json.dumps(legacy), encoding="utf-8")
         data = self.manager.load()
+        self.assertEqual(data["display_preset"], "auto")
+        self.assertEqual(data["dual_primary_side"], "left")
         self.assertIs(data["onboarding_completed"], False)
         self.assertIs(data["cabinet_buttons"]["swallow_keys"], True)
         self.assertEqual(data["appearance"]["theme"], "mint_light")
@@ -561,6 +563,17 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(OSError):
             autostart.set_autostart(False, registry=registry)
         registry.DeleteValue.assert_called_once_with(ANY, autostart.VALUE_NAME)
+
+    def test_display_settings_strict_and_atomic(self):
+        saved = self.manager.update(dict(display_preset="4k_2p", dual_primary_side="right"))
+        for key, values in {
+            "display_preset": ("1080p", "4K_2P", "auto ", "", 0, False, None, []),
+            "dual_primary_side": ("Left", "both", "right ", "", 1, True, None, {}),
+        }.items():
+            for value in values:
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key):
+                    self.manager.update({key: value})
+                self.assertEqual(self.manager.load(), saved)
 
     def test_screen_path_binding_is_optional_and_unambiguous(self):
         for paths in ({"1": "USB#A", "2": "usb#a "}, {"3": "x"}, {"2": 1}, {"1": "bad\0path"}):
@@ -1601,6 +1614,81 @@ class GuardTests(unittest.TestCase):
 
     def setUp(self):
         self.guard = fake_service(self, poll_interval=60, process_interval=60)
+
+    def test_secondary_targets_and_auto_guard(self):
+        zones = ("secondary_top", "secondary_circle_square", "secondary_circle_4_3",
+                 "secondary_circle_wide")
+        for zone in zones:
+            with self.assertRaisesRegex(ValueError, "Secondary screen zone requires dual-screen mode"):
+                self.guard.move_window(101, zone)
+            with self.assertRaisesRegex(ValueError, "Secondary screen zone requires dual-screen mode"):
+                self.guard.gather_windows(zone)
+        self.ops.move_window_to_rect.assert_not_called()
+        self.ops.enumerate_monitors.return_value = [dict(PRIMARY, width=2160)]
+        for side in ("left", "right"):
+            status = self.guard.update_config({"dual_primary_side": side})
+            self.assertTrue(status["is_dual_screen"])
+            self.assertEqual(status["display_preset"], "auto")
+            self.assertEqual(status["dual_primary_side"], side)
+            absolute = status["zones"]["absolute"]
+            self.ops.set_work_area.assert_called_with(absolute["circle_4_3"])
+            for zone in zones:
+                with self.subTest(side=side, zone=zone):
+                    self.ops.list_top_level_windows.return_value = [window()]
+                    moved = self.guard.move_window(101, zone)
+                    target = Rect.from_dict(absolute[zone])
+                    fitted = fit_rect_into_zone(Rect.from_dict(window()["rect"]), target)
+                    self.assertEqual(moved, {"ok": True, "rect": fitted.to_dict()})
+                    self.assertEqual(self.guard.gather_all_windows(zone, tile=True)["moved_count"], 1)
+                    self.ops.move_window_to_rect.assert_called_with(
+                        101, absolute[zone], unmaximize=True, activate=False)
+                    self.ops.list_top_level_windows.return_value = [window(rect=absolute[zone])]
+                    self.assertEqual(self.guard.get_windows()[0]["zone"], zone)
+                    self.ops.move_window_to_rect.reset_mock()
+                    self.guard._last_move.clear()
+                    self.guard._guard_windows()
+                    self.guard.focus_window(101)
+                    self.assertEqual(self.guard.gather_windows(only_occluded=True)["moved_count"], 0)
+                    self.ops.move_window_to_rect.assert_not_called()
+
+    def test_bridge_repositions_existing_windows_on_each_display_change(self):
+        self.ops.enumerate_monitors.return_value = [dict(PRIMARY, width=2160)]
+        bridge = DesktopBridge(Mock(), "http://localhost")
+        bridge.taskbar, bridge.desktop, bridge.panel = Mock(), Mock(), Mock()
+        bridge.keep_desktop_bottom = Mock()
+        bridge.ready, bridge.panel_tab = True, "start"
+        self.guard.on_hud_geometry_change = bridge.geometry
+        for change, x in [({"display_preset": "1080p_2p"}, 0),
+                          ({"dual_primary_side": "right"}, 1080),
+                          ({"display_preset": "1080p_1p"}, 540)]:
+            self.guard.update_config(change)
+            bridge.desktop.move.assert_called_with(0, 0)
+            bridge.desktop.resize.assert_called_with(2160, 1920)
+            bridge.taskbar.move.assert_called_with(x, 0)
+            bridge.taskbar.resize.assert_called_with(1080, 56)
+            bridge.panel.move.assert_called_with(x + 170, 1010)
+            bridge.panel.resize.assert_called_with(740, 740)
+            self.ops.set_work_area.assert_called_with(CIRCLE.offset(x, 0).to_dict())
+
+    def test_injected_system_metrics_outside_guard_lock(self):
+        monitor = Mock()
+        guard = fake_service(self, sys_monitor=monitor)
+        metrics = dict(cpu_percent=12.5, memory_percent=50.0, memory_total_gb=16.0,
+                       memory_used_gb=8.0, network_online=True, network_type="WLAN", uptime_seconds=120)
+
+        def snapshot():
+            # A different thread can read geometry while the sampler runs.
+            done = Event()
+            reader = Thread(target=lambda: (guard.get_zones(), done.set()))
+            reader.start()
+            self.assertTrue(done.wait(2))
+            reader.join()
+            return metrics.copy()
+
+        monitor.snapshot.side_effect = snapshot
+        self.assertEqual(guard.get_status()["system_metrics"], metrics)
+        self.assertEqual(guard.state_update()["status"]["system_metrics"], metrics)
+        self.assertEqual(monitor.snapshot.call_count, 2)
 
     def test_import_desktop_shortcuts(self):
         self.guard.update_config({"desktop_apps": [{"id": "old", "name": "Old", "path": "0.lnk"}]})

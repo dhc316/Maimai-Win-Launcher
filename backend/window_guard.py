@@ -18,6 +18,7 @@ from .config import ConfigManager, executable_name
 from .geometry import Rect
 from .hid_input import CabinetHIDService, RING_KEYS
 from .led_output import CabinetLEDService
+from .sys_monitor import SystemMonitor
 from .updater import APP_VERSION
 from .winusb_input import CabinetWinUsbService
 
@@ -67,7 +68,7 @@ class WindowGuardService:
     def __init__(self, config_manager: ConfigManager, win32_ops=native,
                  autostart=startup_ops, hotkey_manager=None, *,
                  cabinet_key_listener=None, cabinet_io_listener=None, touch_listener=None, hid_service=None,
-                 winusb_service=None, led_service=None,
+                 winusb_service=None, led_service=None, sys_monitor=None,
                  on_hud_expand=None, on_hud_visibility=None, on_hud_geometry_change=None,
                  on_desktop_visibility=None, on_panel_open=None, on_panel_close=None,
                  on_keep_desktop_bottom=None,
@@ -79,6 +80,7 @@ class WindowGuardService:
         if type(fullscreen_release_polls) is not int or fullscreen_release_polls < 1:
             raise ValueError("fullscreen_release_polls must be a positive integer")
         self.config_manager = config_manager
+        self.sys_monitor = sys_monitor if sys_monitor is not None else SystemMonitor()
         self._recovery_path = config_manager.config_path.with_name("recovery_state.json")
         self._journal_state = None
         self._journal_blocked = False
@@ -437,7 +439,7 @@ class WindowGuardService:
         with self._lock:
             self.hardware_test_active = enabled and self.panel_open and self._can_hold_inputs()
             self._notify()
-            return self.get_status()
+        return self.get_status()
 
     def test_led(self, effect):
         with self._lock:
@@ -1033,6 +1035,9 @@ class WindowGuardService:
             enabled=sensor["enabled"], port=sensor["port"], baudrate=sensor["baudrate"],
             connected=False, released=True, release_reason="", last_error="", active_zones=[])
         return dict(mode=self.mode, sinmai_running=self.sinmai_running, version=APP_VERSION,
+                    is_dual_screen=self._zones["is_dual_screen"],
+                    display_preset=self._zones["display_preset"],
+                    dual_primary_side=self._zones["primary_side"],
                     hardware_test_active=self.hardware_test_active, led_output=self.led_service.get_status(),
                     touch_sensor=touch, hid_input=self._input_status(touch),
                     game_running=self.game_running, active_game_names=self.active_game_names.copy(),
@@ -1052,13 +1057,15 @@ class WindowGuardService:
                     hotkeys_status=self.hotkeys.get_status() if self.hotkeys else {})
 
     def get_status(self) -> dict:
-        with self._lock:
-            return self._status(self.get_windows())
+        return self.state_update()["status"]
 
     def state_update(self):
         with self._lock:
             windows = self.get_windows()
-            return dict(type="state_update", status=self._status(windows), windows=windows)
+            status = self._status(windows)
+        # Do not hold the window/desktop lock across an OS counter read.
+        status["system_metrics"] = self.sys_monitor.snapshot()
+        return dict(type="state_update", status=status, windows=windows)
 
     def _apply_config(self, config, *, reset_mode=False, sync_taskbar=False, reason=""):
         old, self.config = self.config, config
@@ -1131,7 +1138,11 @@ class WindowGuardService:
         return self.update_config({"work_area_lock_enabled": locked})
 
     def _target(self, zone):
-        if zone not in TARGETS:
+        if not isinstance(zone, str):
+            raise ValueError(f"Invalid target zone: {zone}")
+        if zone.startswith("secondary_") and not self._zones["is_dual_screen"]:
+            raise ValueError("Secondary screen zone requires dual-screen mode")
+        if zone.removeprefix("secondary_") not in TARGETS:
             raise ValueError(f"Invalid target zone: {zone}")
         return Rect.from_dict(self._zones["absolute"][zone])
 
@@ -1194,6 +1205,8 @@ class WindowGuardService:
             self._notify()
             return {"ok": True, "moved_count": moved}
 
+    gather_windows = gather_all_windows
+
     def move_foreground_to_zone(self, zone: str) -> dict:
         return self.move_window(self.ops.get_foreground_hwnd(), zone)
 
@@ -1217,7 +1230,7 @@ class WindowGuardService:
                         self._move(win["hwnd"], fitted, True)
                         break
             self._notify()
-            return self.get_status()
+        return self.get_status()
 
     def show_desktop(self) -> dict:
         with self._lock:
@@ -1248,7 +1261,7 @@ class WindowGuardService:
                 self._set_native_taskbar_visible(True)
                 raise
             self.gather_all_windows(only_occluded=True)
-            return self.get_status()
+        return self.get_status()
 
     def get_games(self) -> list[dict]:
         with self._lock:

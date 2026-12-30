@@ -571,13 +571,17 @@
     const now = new Date();
     const hh = String(now.getHours()).padStart(2, "0");
     const mm = String(now.getMinutes()).padStart(2, "0");
+    const dateStr = `${now.getMonth() + 1}月${now.getDate()}日 · ${WEEKDAYS[now.getDay()]}`;
     $("bigTime").innerHTML = `${hh}<span class="clock-colon">:</span>${mm}`;
-    $("bigDate").textContent = `${now.getMonth() + 1}月${now.getDate()}日 · ${WEEKDAYS[now.getDay()]}`;
+    $("bigDate").textContent = dateStr;
+    if ($("secBigTime")) $("secBigTime").textContent = `${hh}:${mm}`;
+    if ($("secBigDate")) $("secBigDate").textContent = dateStr;
   }
 
-  function fitLogicalStage(logicalScreen) {
-    const sw = logicalScreen?.width || 1080;
+  function fitLogicalStage(logicalScreen, isDual = false, primarySide = "left") {
+    const singleW = logicalScreen?.width || 1080;
     const sh = logicalScreen?.height || 1920;
+    const sw = isDual ? singleW * 2 : singleW;
     const vw = window.innerWidth || sw;
     const vh = window.innerHeight || sh;
     const scale = Math.min(vw / sw, vh / sh);
@@ -587,11 +591,29 @@
     stage.style.width = `${sw}px`;
     stage.style.height = `${sh}px`;
     stage.style.transform = `translate(${ox}px, ${oy}px) scale(${scale})`;
+
+    const pHalf = $("primaryHalf");
+    const sHalf = $("secondaryHalf");
+    if (pHalf) {
+      pHalf.style.width = `${singleW}px`;
+      pHalf.style.height = `${sh}px`;
+      pHalf.style.left = (isDual && primarySide === "right") ? `${singleW}px` : "0px";
+    }
+    if (sHalf) {
+      sHalf.classList.toggle("hidden", !isDual);
+      sHalf.style.width = `${singleW}px`;
+      sHalf.style.height = `${sh}px`;
+      sHalf.style.left = (isDual && primarySide === "right") ? "0px" : `${singleW}px`;
+    }
   }
 
-  function applyGeometry(cfg) {
+  function applyGeometry(cfg, st = null) {
     if (!cfg) return;
-    fitLogicalStage(cfg.screen);
+    const isDual = !!(st?.is_dual_screen || st?.zones?.is_dual_screen);
+    const primarySide = st?.dual_primary_side || st?.zones?.primary_side || cfg.dual_primary_side || "left";
+    state.isDualScreen = isDual;
+    state.primarySide = primarySide;
+    fitLogicalStage(cfg.screen, isDual, primarySide);
     const tf = cfg.top_zone;
     const bc = cfg.bottom_circle;
     const dockH = cfg.dock_bar?.height || 56;
@@ -602,14 +624,59 @@
       topEl.style.width = `${tf.width}px`;
       topEl.style.height = `${tf.height}px`;
       topEl.style.paddingTop = `${dockH + 14}px`;
+      const secTop = $("secTopScreen");
+      if (secTop) {
+        secTop.style.left = `${tf.x}px`;
+        secTop.style.top = `${tf.y}px`;
+        secTop.style.width = `${tf.width}px`;
+        secTop.style.height = `${tf.height}px`;
+        secTop.style.paddingTop = `18px`;
+      }
     }
     if (bc) {
-      const cEl = $("circleScreen");
       const d = bc.radius * 2;
-      cEl.style.left = `${bc.cx - bc.radius}px`;
-      cEl.style.top = `${bc.cy - bc.radius}px`;
-      cEl.style.width = `${d}px`;
-      cEl.style.height = `${d}px`;
+      [$("circleScreen"), $("secCircleScreen")].forEach((cEl) => {
+        if (!cEl) return;
+        cEl.style.left = `${bc.cx - bc.radius}px`;
+        cEl.style.top = `${bc.cy - bc.radius}px`;
+        cEl.style.width = `${d}px`;
+        cEl.style.height = `${d}px`;
+      });
+    }
+  }
+
+  function formatUptime(sec) {
+    const s = Math.max(0, Math.floor(Number(sec || 0)));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    return h > 0 ? `${h}h ${m}m` : `${m}m`;
+  }
+
+  function renderSystemMetrics(m, st) {
+    if (!m || typeof m !== "object") return;
+    const cpu = Number(m.cpu_percent ?? 0);
+    const mem = Number(m.memory_percent ?? 0);
+    const netText = m.network_online ? (m.network_type || "在线") : "离线";
+    if ($("chipCpu")) $("chipCpu").textContent = `${Math.round(cpu)}%`;
+    if ($("chipMem")) $("chipMem").textContent = `${Math.round(mem)}%`;
+    if ($("chipNet")) $("chipNet").textContent = netText;
+
+    if ($("secCpuVal")) $("secCpuVal").textContent = `${cpu.toFixed(1)}%`;
+    if ($("secMemVal")) $("secMemVal").textContent = `${mem.toFixed(1)}%`;
+    if ($("secMemDetail")) $("secMemDetail").textContent = `${m.memory_used_gb ?? "--"} / ${m.memory_total_gb ?? "--"} GB`;
+    if ($("secNetVal")) $("secNetVal").textContent = netText;
+    if ($("secNetSub")) $("secNetSub").textContent = m.network_online ? "连接正常" : "未联网";
+    if ($("secUptimeVal")) $("secUptimeVal").textContent = formatUptime(m.uptime_seconds);
+    if ($("secCpuBar")) $("secCpuBar").style.width = `${Math.min(100, Math.max(0, cpu))}%`;
+    if ($("secMemBar")) $("secMemBar").style.width = `${Math.min(100, Math.max(0, mem))}%`;
+    if ($("secCpuPct")) $("secCpuPct").textContent = `${Math.round(cpu)}%`;
+    if ($("secMemPct")) $("secMemPct").textContent = `${Math.round(mem)}%`;
+
+    if ($("secDeviceSummary") && st) {
+      const devs = (st.hid_input?.connected_devices || []).map((d) => d.name || d.profile);
+      const ts = st.touch_sensor || {};
+      if (ts.connected) devs.unshift(`串口 ${ts.port}`);
+      $("secDeviceSummary").textContent = devs.length ? devs.slice(0, 2).join(" · ") : "标准手台待机";
     }
   }
 
@@ -624,7 +691,7 @@
     if (key !== state.lastWallpaperKey) {
       state.lastWallpaperKey = key;
       if (!wpPath) {
-        [$("wpTop"), $("wpCircle")].forEach((el) => {
+        [$("wpTop"), $("wpCircle"), $("wpSecTop"), $("wpSecCircle")].filter(Boolean).forEach((el) => {
           el.style.backgroundImage = "none";
           el.style.opacity = "0";
         });
@@ -633,14 +700,14 @@
         const probe = new Image();
         probe.onload = () => {
           if (state.lastWallpaperKey !== key) return;
-          [$("wpTop"), $("wpCircle")].forEach((el) => {
+          [$("wpTop"), $("wpCircle"), $("wpSecTop"), $("wpSecCircle")].filter(Boolean).forEach((el) => {
             el.style.backgroundImage = `url("${wpUrl}")`;
             el.style.opacity = String(op);
           });
         };
         probe.onerror = () => {
           if (state.lastWallpaperKey !== key) return;
-          [$("wpTop"), $("wpCircle")].forEach((el) => {
+          [$("wpTop"), $("wpCircle"), $("wpSecTop"), $("wpSecCircle")].filter(Boolean).forEach((el) => {
             el.style.backgroundImage = "none";
             el.style.opacity = "0";
           });
@@ -1111,8 +1178,9 @@
     state.lastStatus = st;
     const cfg = st.config || {};
     state.lastConfig = cfg;
-    applyGeometry(cfg);
+    applyGeometry(cfg, st);
     applyAppearance(cfg.appearance);
+    renderSystemMetrics(st.system_metrics, st);
 
     // Trigger First-Run Onboarding Wizard automatically when onboarding_completed === false
     if (cfg.onboarding_completed === false && !state.onboardingActive) {
@@ -1385,7 +1453,7 @@
   async function init() {
     initArcButtonGeometry();
     fitLogicalStage({ width: 1080, height: 1920 });
-    window.addEventListener("resize", () => fitLogicalStage(state.lastConfig?.screen));
+    window.addEventListener("resize", () => fitLogicalStage(state.lastConfig?.screen, state.isDualScreen, state.primarySide));
     updateClock();
     setInterval(updateClock, 5000);
     bind();

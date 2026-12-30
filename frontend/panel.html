@@ -694,6 +694,8 @@
             <button class="btn" id="btnGatherWide">拉入圆宽区</button>
             <button class="btn" id="btnGatherTop">移到上屏</button>
             <button class="btn" id="btnTileTop">上屏平铺</button>
+            <button class="btn hidden" id="btnGatherSecCircle">移到 2P 圆屏</button>
+            <button class="btn hidden" id="btnGatherSecTop">移到 2P 上屏</button>
             <button class="btn" id="btnPanelShowDesktop">最小化全部</button>
           </div>
         </div>
@@ -808,6 +810,28 @@
             <label class="chk-card"><input type="checkbox" id="setAutoPlay" /><span>游戏启动自动切游玩模式</span></label>
             <label class="chk-card"><input type="checkbox" id="setAutostart" /><span>Windows 开机静默自启动</span></label>
             <label class="chk-card"><input type="checkbox" id="setSwallowKeys" /><span>拦截机台外键（防记事本误打字）</span></label>
+          </div>
+
+          <div class="two-col">
+            <label class="field">
+              <span>分辨率与单/双屏预设</span>
+              <select id="setDisplayPreset">
+                <option value="auto">自动识别（单/双屏自适应）</option>
+                <option value="1080p_1p">1080P 单屏 (1080×1920)</option>
+                <option value="2k_1p">2K 单屏 (1440×2560)</option>
+                <option value="4k_1p">4K 单屏 (2160×3840)</option>
+                <option value="1080p_2p">1080P 2P双屏拼接 (2160×1920)</option>
+                <option value="2k_2p">2K 2P双屏拼接 (2880×2560)</option>
+                <option value="4k_2p">4K 2P双屏拼接 (4320×3840)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>2P 双屏主控半屏</span>
+              <select id="setDualPrimarySide">
+                <option value="left">左半屏（1P 为主控）</option>
+                <option value="right">右半屏（2P 为主控）</option>
+              </select>
+            </label>
           </div>
 
           <div class="two-col">

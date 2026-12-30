@@ -4,6 +4,19 @@ from dataclasses import dataclass
 from math import isqrt, sqrt
 
 
+# Physical reference sizes only. Calibration always uses the saved per-player
+# logical screen, even when a preset is forced on a different monitor.
+DISPLAY_PRESETS = {
+    "auto": (None, 0, 0, "自动识别"),
+    "1080p_1p": (False, 1080, 1920, "1080P 单屏"),
+    "2k_1p": (False, 1440, 2560, "2K 单屏"),
+    "4k_1p": (False, 2160, 3840, "4K 单屏"),
+    "1080p_2p": (True, 2160, 1920, "1080P 双屏"),
+    "2k_2p": (True, 2880, 2560, "2K 双屏"),
+    "4k_2p": (True, 4320, 3840, "4K 双屏"),
+}
+
+
 @dataclass(frozen=True, slots=True)
 class Rect:
     x: int
@@ -98,12 +111,25 @@ def compute_zones(config: dict, monitor: dict, hud_visible: bool = True) -> dict
     sw, sh = screen.get("width", 1080), screen.get("height", 1920)
     if min(sw, sh) < 1:
         raise ValueError("Logical dimensions must be positive")
-    if mw * sh <= mh * sw:
-        cw, ch = mw, max(1, round(mw * sh / sw))
+    preset = config.get("display_preset", "auto")
+    side = config.get("dual_primary_side", "left")
+    dual = DISPLAY_PRESETS[preset][0]
+    if dual is None:
+        dual = mw > mh and mw / mh <= 1.35
+    players = 2 if dual else 1
+    # Round the half width only once. An odd spare pixel remains outside
+    # the stage, never between the two playing surfaces.
+    available = mw // players
+    if not available:
+        raise ValueError("Monitor too narrow for dual-screen mode")
+    if available * sh <= mh * sw:
+        cw, ch = available, max(1, round(available * sh / sw))
     else:
         cw, ch = max(1, round(mh * sw / sh)), mh
     scale = cw / sw
-    ox, oy = (mw - cw) // 2, (mh - ch) // 2
+    sx, oy = (mw - players * cw) // 2, (mh - ch) // 2
+    stage = Rect(sx, oy, players * cw, ch)
+    ox = sx + cw if dual and side == "right" else sx
     canvas = Rect(ox, oy, cw, ch)
 
     def _scale_rect(rect: Rect) -> Rect:
@@ -136,15 +162,26 @@ def compute_zones(config: dict, monitor: dict, hud_visible: bool = True) -> dict
         "circle_square": compute_circle_inscribed_square(
             **circle, grid=int(scale) if scale.is_integer() else 1),
         "circle_wide": compute_circle_inscribed_wide(**circle),
-        "desktop_full": Rect(0, 0, mw, mh),
     }
+    circles = {"bottom_circle": circle}
+    if dual:
+        shift = cw if side == "left" else -cw
+        secondary = {"secondary_" + key: rect.offset(shift, 0)
+                     for key, rect in rects.items() if key != "dock_bar"}
+        rects.update(secondary)
+        circles["secondary_bottom_circle"] = dict(circle, cx=cx + shift)
+    rects["stage"] = stage
+    rects["desktop_full"] = Rect(0, 0, mw, mh)
     relative = {key: rect.to_dict() for key, rect in rects.items()}
     absolute = {key: rect.offset(dx, dy).to_dict() for key, rect in rects.items()}
-    relative["bottom_circle"] = circle.copy()
-    absolute["bottom_circle"] = dict(circle, cx=circle["cx"] + dx, cy=circle["cy"] + dy)
+    for key, c in circles.items():
+        relative[key] = c
+        absolute[key] = dict(c, cx=c["cx"] + dx, cy=c["cy"] + dy)
     return {
         "monitor": monitor.copy(), "relative": relative, "absolute": absolute,
         "scale": scale, "logical_screen": {"width": sw, "height": sh},
+        "is_dual_screen": dual, "display_preset": preset, "primary_side": side,
+        "stage_logical": {"width": players * sw, "height": sh},
     }
 
 
@@ -157,19 +194,23 @@ def _overlap(a: Rect, b: Rect) -> int:
 def classify_window_zone(win_rect: Rect, zones: dict, tolerance: int = 12) -> tuple[str, bool]:
     absolute = zones["absolute"]
     tolerance = round(tolerance * zones.get("scale", 1.0))
-    top = Rect.from_dict(absolute["top_full"])
-    if (win_rect.x >= top.x - tolerance and win_rect.y >= top.y - tolerance
-            and win_rect.right <= top.right + tolerance
-            and win_rect.bottom <= top.bottom + tolerance):
-        return "top", False
-    c = absolute["bottom_circle"]
-    if not rect_in_circle(win_rect, c["cx"], c["cy"], c["radius"], c["margin"] // 2):
-        return "occluded", True
-    if win_rect.width * 100 <= win_rect.height * 115:
-        return "circle_square", False
-    if win_rect.width * 100 <= win_rect.height * 155:
-        return "circle_4_3", False
-    return "circle_wide", False
+    # Exact secondary containment takes priority over the primary frame
+    # tolerance near the seam. Preserve the old primary classification margin.
+    for prefix in (("secondary_", "") if zones.get("is_dual_screen") else ("",)):
+        top = Rect.from_dict(absolute[prefix + "top_full"])
+        pad = 0 if prefix else tolerance
+        if (win_rect.x >= top.x - pad and win_rect.y >= top.y - pad
+                and win_rect.right <= top.right + pad and win_rect.bottom <= top.bottom + pad):
+            return prefix + "top", False
+        c = absolute[prefix + "bottom_circle"]
+        margin = 0 if prefix else c["margin"] // 2
+        if rect_in_circle(win_rect, c["cx"], c["cy"], c["radius"], margin):
+            if win_rect.width * 100 <= win_rect.height * 115:
+                return prefix + "circle_square", False
+            if win_rect.width * 100 <= win_rect.height * 155:
+                return prefix + "circle_4_3", False
+            return prefix + "circle_wide", False
+    return "occluded", True
 
 
 def fit_rect_into_zone(

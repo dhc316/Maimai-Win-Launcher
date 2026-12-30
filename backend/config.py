@@ -9,6 +9,8 @@ from tempfile import NamedTemporaryFile
 from threading import RLock
 from uuid import uuid4
 
+from .geometry import DISPLAY_PRESETS
+
 
 _GAME_OPTIONS = {"run_as_admin": False}
 _APP_OPTIONS = {"icon_path": "", "run_as_admin": False}
@@ -16,6 +18,8 @@ _APP_OPTIONS = {"icon_path": "", "run_as_admin": False}
 DEFAULT_CONFIG = {
     "onboarding_completed": False,
     "monitor_index": 0,
+    "display_preset": "auto",
+    "dual_primary_side": "left",
     "screen": {"width": 1080, "height": 1920},
     "top_zone": {"x": 0, "y": 0, "width": 1080, "height": 450},
     "dock_bar": {"height": 56, "auto_hide_in_play": True},
@@ -165,6 +169,10 @@ def _validate(config: dict) -> None:
     if isinstance(led, dict) and type(led.get("brightness")) is int and led["brightness"] in (0, 1):
         led["brightness"] = float(led["brightness"])
     _check_types(config, DEFAULT_CONFIG)
+    if config["display_preset"] not in DISPLAY_PRESETS:
+        raise ValueError("Invalid display_preset")
+    if config["dual_primary_side"] not in ("left", "right"):
+        raise ValueError("Invalid dual_primary_side")
     for group in ("screen", "top_zone", "bottom_circle", "dock_bar"):
         for key, default in DEFAULT_CONFIG[group].items():
             if type(default) is int and not -2**31 <= config[group][key] < 2**31:

@@ -247,7 +247,8 @@
 
   function renderWindows(wins) {
     state.windows = wins || [];
-    const sig = JSON.stringify(state.windows.map((w) => [w.hwnd, w.title, w.process_name, w.zone, w.is_occluded, w.is_minimized, w.rect?.width, w.rect?.height]));
+    const isDual = !!state.status?.is_dual_screen;
+    const sig = JSON.stringify([isDual, state.windows.map((w) => [w.hwnd, w.title, w.process_name, w.zone, w.is_occluded, w.is_minimized, w.rect?.width, w.rect?.height])]);
     if (sig === state.winsSig) return;
     state.winsSig = sig;
     const el = $("winManagerList");
@@ -258,7 +259,14 @@
     el.innerHTML = state.windows
       .map((w) => {
         const cls = w.is_occluded ? "occ" : w.is_minimized ? "min" : "safe";
-        const label = w.is_occluded ? "被遮挡" : w.is_minimized ? "最小化" : w.zone === "top" ? "上屏" : "圆屏安全";
+        const label = w.is_occluded ? "被遮挡" : w.is_minimized ? "最小化"
+          : w.zone === "top" ? "上屏"
+          : w.zone === "secondary_top" ? "2P上屏"
+          : String(w.zone || "").startsWith("secondary_") ? "2P圆屏"
+          : "圆屏安全";
+        const secBtn = isDual
+          ? `<button class="btn" style="height:28px;padding:0 8px;" data-wact="move" data-zone="secondary_circle_4_3" data-hwnd="${w.hwnd}">2P</button>`
+          : "";
         return `
           <div class="win-item ${w.is_occluded ? "occluded" : ""}">
             <div style="min-width:0;flex:1;">
@@ -274,6 +282,7 @@
               <button class="btn" style="height:28px;padding:0 8px;" data-wact="move" data-zone="circle_4_3" data-hwnd="${w.hwnd}">4:3</button>
               <button class="btn" style="height:28px;padding:0 8px;" data-wact="move" data-zone="circle_square" data-hwnd="${w.hwnd}">方</button>
               <button class="btn" style="height:28px;padding:0 8px;" data-wact="move" data-zone="top" data-hwnd="${w.hwnd}">上屏</button>
+              ${secBtn}
               <button class="btn danger" style="height:28px;padding:0 8px;" data-wact="close" data-hwnd="${w.hwnd}">×</button>
             </div>
           </div>`;
@@ -366,6 +375,10 @@
       }
     }
 
+    const isDual = !!st.is_dual_screen;
+    $("btnGatherSecCircle")?.classList.toggle("hidden", !isDual);
+    $("btnGatherSecTop")?.classList.toggle("hidden", !isDual);
+
     if (syncForms) {
       $("setAutoGuard").checked = !!cfg.auto_guard_enabled;
       $("setWorkLock").checked = !!cfg.work_area_lock_enabled;
@@ -373,6 +386,8 @@
       $("setAutoPlay").checked = !!cfg.auto_play_mode_on_sinmai;
       $("setAutostart").checked = !!st.autostart_enabled;
       if ($("setSwallowKeys")) $("setSwallowKeys").checked = cfg.cabinet_buttons?.swallow_keys !== false;
+      if ($("setDisplayPreset")) $("setDisplayPreset").value = cfg.display_preset || "auto";
+      if ($("setDualPrimarySide")) $("setDualPrimarySide").value = cfg.dual_primary_side || "left";
       $("setWorkZone").value = cfg.work_area_zone || "circle_4_3";
       $("setWhitelist").value = (cfg.whitelist_processes || []).join("\n");
       const tsc = cfg.touch_sensor || {};
@@ -917,6 +932,8 @@
     $("btnGatherWide").addEventListener("click", () => api("/api/actions/gather", "POST", { zone: "circle_wide", tile: false, only_occluded: false }));
     $("btnGatherTop").addEventListener("click", () => api("/api/actions/gather", "POST", { zone: "top", tile: false, only_occluded: false }));
     $("btnTileTop").addEventListener("click", () => api("/api/actions/gather", "POST", { zone: "top", tile: true, only_occluded: false }));
+    $("btnGatherSecCircle")?.addEventListener("click", () => api("/api/actions/gather", "POST", { zone: "secondary_circle_4_3", tile: false, only_occluded: false }));
+    $("btnGatherSecTop")?.addEventListener("click", () => api("/api/actions/gather", "POST", { zone: "secondary_top", tile: false, only_occluded: false }));
     $("btnPanelShowDesktop").addEventListener("click", async () => {
       await api("/api/actions/show-desktop", "POST");
       await api("/api/panel/close", "POST");
@@ -1174,6 +1191,8 @@
       try {
         const st = await api("/api/config", "PUT", {
           monitor_index: Number($("setMonitor").value || 0),
+          display_preset: $("setDisplayPreset") ? $("setDisplayPreset").value : "auto",
+          dual_primary_side: $("setDualPrimarySide") ? $("setDualPrimarySide").value : "left",
           work_area_zone: wz,
           default_target_zone: wz,
           auto_guard_enabled: $("setAutoGuard").checked,
